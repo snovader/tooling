@@ -307,9 +307,10 @@ intent, not a requirement to preserve every detail.
   and runs the tests on the tarballs. `yarn check` runs the four in turn, and
   `yarn format:write` and `yarn lint:write` fix what they can.
   `.github/workflows/ci.yml` runs the same checks in CI, and the tests on Node
-  24.12.0, 26.0.0, and the latest Node 24 and 26, on Ubuntu and macOS. Its
-  `Checks` job passes when every other job passed, and is the check that
-  `main`'s ruleset requires of a pull request.
+  24.12.0, 26.0.0, and the latest Node 24 and 26 on Ubuntu, and on the latest
+  Node 26 on macOS, whose runners are scarce. Its `Checks` job passes when every
+  other job passed, and is the check that `main`'s ruleset requires of a pull
+  request.
 - Use the Yarn release in `.yarn/releases`, which `.yarnrc.yml` names. The
   repository installs into `node_modules`; the tests make their own Yarn PnP
   projects.

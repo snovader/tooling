@@ -54,14 +54,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Each platform has its own builds of the tools that the tests run on
-        # the packed packages. Windows, whose paths and file URLs differ the
-        # most, joins once the tests run there: they start `npm` by name, which
-        # Windows has only as npm.cmd.
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         # The oldest versions that the packages' `engines` name, 24.12.0 for
         # node-hooks and 26.0.0 for oxc-config, and the latest of each line
         node_version: ["24.12.0", "24.x", "26.0.0", "26.x"]
+        # Each platform has its own builds of the tools that the tests run on
+        # the packed packages, and macOS keeps its temporary directory behind
+        # a symlink. What differs between Node versions doesn't depend on the
+        # platform, and the native bindings don't change with Node's version,
+        # so macOS, whose runners are scarce, runs only the latest Node 26,
+        # which runs both packages' tests. Windows, whose paths and file URLs
+        # differ the most, joins once the tests run there: they start `npm` by
+        # name, which Windows has only as npm.cmd.
+        include:
+          - os: macos-latest
+            node_version: "26.x"
     steps:
       - name: Checkout GitHub repo
         uses: actions/checkout@v7
