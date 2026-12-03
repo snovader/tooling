@@ -12,7 +12,7 @@
     "lint:check": "oxlint",
     "lint:write": "oxlint --fix",
     "test": "node --test 'test/**/*.test.ts'",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsrs -p . --fast"
   },
   "devDependencies": {
     "@snovader/oxc-config": "workspace:^",
@@ -21,6 +21,7 @@
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
+    "tsrs": "^7.1.0-beta",
     "typescript": "^7.0.2"
   },
   "engines": {

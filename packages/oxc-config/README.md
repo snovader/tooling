@@ -4,11 +4,12 @@ Shared configuration for oxfmt 0.79 and oxlint 1.94, with presets for Vitest,
 hypotes and Preact, and a plugin with a rule that sorts the names of imports.
 
 ```sh
-yarn add --dev @snovader/oxc-config oxfmt oxlint oxlint-tsgolint
+yarn add --dev @snovader/oxc-config oxfmt oxlint tsrs
 ```
 
-The base configuration runs oxlint's type-aware rules, which need
-`oxlint-tsgolint` and a `tsconfig.json`.
+The base configuration runs oxlint's type-aware rules, which need tsrs or
+tsgolint, and a `tsconfig.json`. [Type-aware rules](#type-aware-rules) says how
+oxlint chooses between them.
 
 ## oxfmt
 
@@ -174,6 +175,30 @@ variables. It doesn't require them on callbacks, on functions whose type comes
 from where they appear, such as a typed variable, on the members of an object
 literal without a type, or in JavaScript files.
 
+## Type-aware rules
+
+oxlint runs its type-aware rules through a separate executable, which the
+project installs. The package lists both as optional peer dependencies:
+
+| Package           | Executable  | What it is                                    |
+| ----------------- | ----------- | --------------------------------------------- |
+| `tsrs`            | `tsrs-lint` | A Rust port of TypeScript 7, in beta          |
+| `oxlint-tsgolint` | `tsgolint`  | oxlint's linter on TypeScript 7's Go compiler |
+
+oxlint looks in `node_modules/.bin`, in the current directory and then in each
+one above it, and then on `PATH`. It runs the first that it finds. Where a
+directory has both, it runs `tsrs-lint`.
+
+To run tsgolint where tsrs is installed too, point `OXLINT_TSGOLINT_PATH` at its
+executable:
+
+```sh
+OXLINT_TSGOLINT_PATH=node_modules/.bin/tsgolint npx oxlint
+```
+
+While one of the `OXLINT_TSGOLINT_TRACE`, `_CPU`, `_HEAP`, or `_ALLOCS`
+variables asks for a profile, oxlint looks for tsgolint alone.
+
 ## Yarn Plug'n'Play
 
 oxlint and oxfmt import the configurations through Yarn PnP. oxlint can't load a
@@ -190,8 +215,8 @@ unplugs it:
 }
 ```
 
-tsgolint can't resolve packages through PnP, so the type-aware rules see what a
-module imports from a package as an error type.
+Neither tsrs nor tsgolint resolves packages through PnP, so the type-aware rules
+see what a module imports from a package as an error type.
 
 ## License
 

@@ -38,12 +38,16 @@ Preact, and how to emit JavaScript or build project references.
 
 ### Formatting and linting
 
-Install the configurations with oxfmt, oxlint, and tsgolint, which runs oxlint's
+Install the configurations with oxfmt, oxlint, and tsrs, which runs oxlint's
 type-aware rules:
 
 ```sh
-npm install --save-dev @snovader/oxc-config oxfmt oxlint oxlint-tsgolint
+npm install --save-dev @snovader/oxc-config oxfmt oxlint tsrs
 ```
+
+A project can install `oxlint-tsgolint` in place of tsrs. The
+[package's README](packages/oxc-config#type-aware-rules) says how oxlint chooses
+between them.
 
 oxfmt has no `extends`, so `oxfmt.config.ts` spreads the shared options, and
 adds the paths that the project leaves out:
@@ -142,9 +146,9 @@ The tests install each package in a Yarn PnP project, as well as in
   the package's plugin from disk, so the package asks Yarn to unpack it
   (`preferUnplugged`). A project that extends `oxlint/hypotes` unplugs `hypotes`
   itself.
-- tsgolint can't resolve packages through PnP. oxlint's type-aware rules see
-  what a module imports from a package as an error type, and the `no-unsafe-*`
-  rules report where it's used.
+- Neither tsrs nor tsgolint resolves packages through PnP. oxlint's type-aware
+  rules see what a module imports from a package as an error type, and the
+  `no-unsafe-*` rules report where it's used.
 - TypeScript 7.0.2 doesn't resolve `@snovader/tsconfig` in `extends`. The
   project copies the presets to `.cache/` after installing, and extends them by
   path.
