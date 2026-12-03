@@ -16,7 +16,7 @@ const PLUGIN = fileURLToPath(
 
 const config = {
     options: {
-        // Rules marked as type-aware run through tsgolint, on TypeScript 7
+        // Rules marked as type-aware run through tsrs or tsgolint, on TypeScript 7
         typeAware: true,
         reportUnusedDisableDirectives: 'error'
     },

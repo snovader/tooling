@@ -13,10 +13,12 @@ updates:
       interval: "daily"
     groups:
       # oxlint requires a version of oxlint-tsgolint, and oxfmt and oxc's
-      # packages, such as oxc-parser and oxc-transform, are released with it
+      # packages, such as oxc-parser and oxc-transform, are released with it.
+      # tsrs comes from oxc's maintainers, and speaks the same protocol
       "oxc":
         patterns:
           - "oxc-*"
           - "oxfmt"
           - "oxlint"
           - "oxlint-tsgolint"
+          - "tsrs"

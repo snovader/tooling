@@ -37,11 +37,13 @@ const consumer = join(sandbox, 'consumer');
 const tarball = pack('@snovader/oxc-config', sandbox);
 
 // The consumer installs the package, and hypotes for its preset, and runs
-// the repository's oxfmt, oxlint and tsgolint
+// the repository's oxfmt and oxlint. oxlint finds both type-aware linters in
+// the repository's binaries, and runs tsrs-lint rather than tsgolint
 installNodeModules(consumer, [tarball, 'hypotes@0.3.1']);
+const BIN = join(ROOT, 'node_modules/.bin');
 const consumerOptions: Options = {
     cwd: consumer,
-    env: { ...process.env, OXLINT_TSGOLINT_PATH: join(ROOT, 'node_modules/.bin/tsgolint') }
+    env: { ...process.env, OXLINT_TSGOLINT_PATH: BIN }
 };
 writeJson(join(consumer, 'tsconfig.json'), {
     compilerOptions: {
@@ -438,13 +440,21 @@ describe('packed oxlint base configuration', () => {
         ]);
     });
 
-    it('runs type-aware rules through tsgolint', () => {
-        const diagnostics = lint(
-            'example.ts',
-            'async function later(): Promise<void> {\n    await Promise.resolve();\n}\n\nlater();\n'
-        );
-        assert.ok(codes(diagnostics).includes('typescript(no-floating-promises)'));
-    });
+    for (const linter of ['tsrs-lint', 'tsgolint']) {
+        it(`runs type-aware rules through ${linter}`, () => {
+            const options: Options = {
+                cwd: consumer,
+                env: { ...process.env, OXLINT_TSGOLINT_PATH: join(BIN, linter) }
+            };
+            const diagnostics = lintIn(
+                options,
+                [process.execPath, OXLINT],
+                'example.ts',
+                'async function later(): Promise<void> {\n    await Promise.resolve();\n}\n\nlater();\n'
+            );
+            assert.ok(codes(diagnostics).includes('typescript(no-floating-promises)'));
+        });
+    }
 
     it('reports directives that disable nothing', () => {
         const diagnostics = lint(
@@ -755,7 +765,7 @@ describe('packed configurations under Yarn PnP', () => {
                     hypotes: '0.3.1',
                     oxfmt: '^0.79.0',
                     oxlint: '^1.94.0',
-                    'oxlint-tsgolint': '^7.0.2007'
+                    tsrs: '^7.1.0-beta'
                 },
                 // oxlint loads hypotes' plugin by its path, which has to be on
                 // disk rather than in a zip archive
@@ -805,6 +815,17 @@ describe('packed configurations under Yarn PnP', () => {
         assert.ok(codes(diagnostics).includes('typescript(no-floating-promises)'));
     });
 
+    it('sees what a module imports from a package as an error type, as tsrs resolves no PnP', () => {
+        configureOxlint(directory);
+        const diagnostics = lintIn(
+            options,
+            yarnRun,
+            'example.ts',
+            "import { it } from 'hypotes';\n\nexport const test = it;\n"
+        );
+        assert.deepEqual(codes(diagnostics), ['typescript(no-unsafe-assignment)']);
+    });
+
     it("loads hypotes' plugin once the consumer unplugs hypotes", () => {
         configureOxlint(directory, ['hypotes']);
         const diagnostics = lintIn(
@@ -836,7 +857,7 @@ describe('packed configurations under Yarn PnP', () => {
             dependencies: {
                 '@snovader/oxc-config': `file:${tarball}`,
                 oxlint: '^1.94.0',
-                'oxlint-tsgolint': '^7.0.2007'
+                tsrs: '^7.1.0-beta'
             },
             dependenciesMeta: { '@snovader/oxc-config': { unplugged: false } }
         });
