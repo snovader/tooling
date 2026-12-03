@@ -175,6 +175,21 @@ variables. It doesn't require them on callbacks, on functions whose type comes
 from where they appear, such as a typed variable, on the members of an object
 literal without a type, or in JavaScript files.
 
+## Empty interfaces
+
+`typescript/no-empty-interface` reports an interface without members, unless it
+extends a single type. That form merges the type into another declaration, such
+as a global or a module's interface, which a type alias can't do:
+
+```ts
+declare module 'library' {
+    interface Options extends ProjectOptions {}
+}
+```
+
+An `oxlint-disable` directive for such an interface disables nothing now, which
+the base reports: remove it.
+
 ## Type-aware rules
 
 oxlint runs its type-aware rules through a separate executable, which the
