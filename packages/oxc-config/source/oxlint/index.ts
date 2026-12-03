@@ -103,7 +103,13 @@ const config = {
         'typescript/prefer-readonly': 'error',
         'typescript/consistent-generic-constructors': 'error',
         'typescript/consistent-indexed-object-style': 'error',
-        'typescript/no-empty-interface': 'error',
+        // An empty interface that extends one type merges it into a
+        // declaration, such as a module's or a global's, which a type alias
+        // can't do
+        'typescript/no-empty-interface': [
+            'error',
+            { allowSingleExtends: true }
+        ],
         'typescript/no-namespace': 'error',
         'typescript/prefer-as-const': 'error',
         'typescript/prefer-function-type': 'error',

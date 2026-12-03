@@ -392,6 +392,21 @@ describe('packed oxlint base configuration', () => {
         assert.deepEqual(codesOf(diagnostics, 'typescript(explicit-function-return-type)'), []);
     });
 
+    it('accepts an empty interface that extends one type, to merge it into a declaration', () => {
+        const diagnostics = lint(
+            'example.ts',
+            "export interface Shape<T> {\n    readonly value: T;\n}\n\ndeclare global {\n    interface Registry extends Shape<string> {}\n}\n\ndeclare module './shapes.ts' {\n    interface Square<T> extends Shape<T> {}\n}\n"
+        );
+        assert.deepEqual(codesOf(diagnostics, 'typescript(no-empty-interface)'), []);
+    });
+
+    it('reports an empty interface that extends nothing', () => {
+        const diagnostics = lint('example.ts', 'export interface Empty {}\n');
+        assert.deepEqual(codesOf(diagnostics, 'typescript(no-empty-interface)'), [
+            'typescript(no-empty-interface)'
+        ]);
+    });
+
     it('sorts named imports with the bundled plugin', () => {
         writeFileSync(
             join(consumer, 'names.ts'),
