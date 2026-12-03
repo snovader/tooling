@@ -18,9 +18,9 @@
     "@snovader/oxc-config": "workspace:^",
     "@snovader/tsconfig": "workspace:^",
     "@types/node": "^26.6.11",
-    "oxfmt": "^0.79.0",
-    "oxlint": "^1.94.0",
-    "oxlint-tsgolint": "^7.0.2008",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009",
     "typescript": "^7.0.2"
   },
   "engines": {
