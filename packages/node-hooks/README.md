@@ -281,6 +281,17 @@ fails where Node's option fails, with Node's codes:
 | No package of the map contains the importer        | `ERR_PACKAGE_MAP_EXTERNAL_FILE`                                 |
 | A dependency names an id that the map doesn't have | `ERR_PACKAGE_MAP_KEY_NOT_FOUND`                                 |
 | The map can't be read, or isn't valid              | `ERR_PACKAGE_MAP_INVALID`                                       |
+| `pkg/` names a package with `exports`              | `ERR_PACKAGE_PATH_NOT_EXPORTED`                                 |
+| An import names a directory, as `pkg/` can         | `ERR_UNSUPPORTED_DIR_IMPORT`                                    |
+
+A trailing slash, as in `pkg/`, names the package's directory. `exports` can't
+export it. Without `exports`, `import.meta.resolve()` gives the directory's URL,
+an import fails, and `require()` loads the package's `main`.
+
+On Node 24.12 to 24.14, `require.resolve()` doesn't run the hook (see
+[Limitations](#limitations)). It finds a hoisted package that the importer
+doesn't declare, and fails only with Node's `MODULE_NOT_FOUND`. `require()` runs
+the hook, and fails as the table says.
 
 A map isn't valid without a `packages` object, or with a package whose `url` is
 missing, empty, or not a `file:` URL. Node also rejects two packages with the
@@ -292,7 +303,8 @@ packages hoisted to the top of `node_modules` too.
 ### Differences from Node's option
 
 - The hook works on Node 24.12 to 24.19, and 26.0 to 26.3, which don't have the
-  option, from the map that Yarn writes.
+  option, from the map that Yarn writes. On 24.12 to 24.14, it doesn't resolve
+  `require.resolve()`.
 - Node 24 finds no package for a file in a package whose `url` ends with a
   slash, such as Yarn's root package, whose `url` is `..`. So the files of
   Yarn's root package fail with `ERR_PACKAGE_MAP_EXTERNAL_FILE`. Node 26 ignores
@@ -342,6 +354,10 @@ above its imports, runs on either side of the TypeScript hook:
 
 ## Limitations
 
+- Node 24.12 to 24.14 don't run resolve hooks for `require.resolve()`, only for
+  `require()` and imports. There, `require.resolve()` resolves as if the cache,
+  PnP, and package-map hooks weren't registered. Node 24.15 and 25.8 run them
+  ([nodejs/node#62028](https://github.com/nodejs/node/pull/62028)).
 - When an ES module imports CommonJS TypeScript, Node 26 and 27 strip the hook's
   output again with amaro, which detaches a buffer for a large file. This
   applies to `.cts` files, and to `.ts` files in a `commonjs` package.

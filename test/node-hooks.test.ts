@@ -1107,7 +1107,11 @@ import { resolve } from '@snovader/node-hooks/package-map';
 registerHooks({ resolve });
 `;
 
-/** Prints what an importer gets for each specifier, or the error's code */
+/**
+ * Prints what an importer gets for each specifier: the URL that an import
+ * resolves to, and what \`require()\` loads, a string or its type, or the
+ * error's code. Node 24.12 to 24.14 don't run the hook for \`require.resolve()\`.
+ */
 const resolutionsSource = `const attempt = resolve => {
     try {
         return resolve();
@@ -1116,12 +1120,14 @@ const resolutionsSource = `const attempt = resolve => {
     }
 };
 
+const describe = value => (typeof value === 'string' ? value : typeof value);
+
 export function resolutions(specifiers, importMeta) {
     const require = createRequire(importMeta.url);
     return Object.fromEntries(
         specifiers.map(specifier => [
             specifier,
-            [attempt(() => importMeta.resolve(specifier)), attempt(() => require.resolve(specifier))]
+            [attempt(() => importMeta.resolve(specifier)), attempt(() => describe(require(specifier)))]
         ])
     );
 }
@@ -1200,7 +1206,7 @@ console.log(JSON.stringify({
     aliased: typeof resolveExports,
     hoisted: [
         attempt(() => typeof import.meta.resolve('oxc-transform')),
-        attempt(() => typeof require.resolve('oxc-transform'))
+        attempt(() => typeof require('oxc-transform'))
     ]
 }));
 `,
@@ -1234,8 +1240,31 @@ test('package-map hook resolves the dependencies in the map that Yarn writes, an
     // Without the hook, Node finds the hoisted package in node_modules
     assert.deepEqual(nodeJson(['main.mjs'], { cwd: yarnProject }), {
         ...declaredResolutions,
-        hoisted: ['string', 'string']
+        hoisted: ['string', 'object']
     });
+});
+
+// Node 24.15 and 25.8 run the resolve hooks of registerHooks for
+// require.resolve(), and earlier releases don't
+const requireResolveSkipsHooks = /^v24\.1[2-4]\./.test(process.version);
+
+test('package-map hook rejects a hoisted package in require.resolve(), except on Node 24.12 to 24.14, which skip the hooks', () => {
+    writeFiles(yarnProject, {
+        'require-resolve.mjs': `import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+try {
+    console.log(JSON.stringify(typeof require.resolve('oxc-transform')));
+} catch (error) {
+    console.log(JSON.stringify(error.code));
+}
+`
+    });
+
+    assert.equal(
+        nodeJson(['--import', './register.mjs', 'require-resolve.mjs'], { cwd: yarnProject }),
+        requireResolveSkipsHooks ? 'string' : 'MODULE_NOT_FOUND'
+    );
 });
 
 test("package-map hook resolves a hoisted package with Yarn's loose map", () => {
@@ -1244,7 +1273,7 @@ test("package-map hook resolves a hoisted package with Yarn's loose map", () => 
 
     assert.deepEqual(nodeJson(['--import', './register.mjs', 'main.mjs'], { cwd: directory }), {
         ...declaredResolutions,
-        hoisted: ['string', 'string']
+        hoisted: ['string', 'object']
     });
 });
 
@@ -1355,14 +1384,26 @@ console.log(JSON.stringify({
     dual: [dual, require('dual'), feature, require('dual/feature')],
     plain: [plain, require('plain'), extra, require('plain/lib/extra')],
     indexed: [indexed, require('indexed')],
-    missingKey: [attempt(() => import.meta.resolve('constructor')), attempt(() => require.resolve('constructor'))],
-    undeclared: [attempt(() => import.meta.resolve('lib')), attempt(() => require.resolve('lib'))],
-    notExported: attempt(() => import.meta.resolve('dual/missing'))
+    missingKey: [attempt(() => import.meta.resolve('constructor')), attempt(() => require('constructor'))],
+    undeclared: [attempt(() => import.meta.resolve('lib')), attempt(() => require('lib'))],
+    notExported: attempt(() => import.meta.resolve('dual/missing')),
+    directories: {
+        'dual/': [attempt(() => import.meta.resolve('dual/')), attempt(() => require('dual/'))],
+        'plain/': [
+            attempt(() => import.meta.resolve('plain/')),
+            await import('plain/').then(() => 'loaded', error => error.code),
+            attempt(() => require('plain/'))
+        ],
+        'plain/lib/': [
+            attempt(() => import.meta.resolve('plain/lib/')),
+            await import('plain/lib/').then(() => 'loaded', error => error.code)
+        ]
+    }
 }));
 `,
     'compare.mjs': `import { resolutions } from './resolutions.mjs';
 
-const specifiers = ['one', 'two', 'dual', 'dual/feature', 'plain', 'plain/lib/extra', 'plain/lib/extra.js', 'indexed', 'lib', 'constructor', 'toString'];
+const specifiers = ['one', 'two', 'dual', 'dual/feature', 'dual/', 'plain', 'plain/', 'plain/lib/extra', 'plain/lib/extra.js', 'indexed', 'lib', 'constructor', 'toString'];
 console.log(JSON.stringify(resolutions(specifiers, import.meta)));
 `
 });
@@ -1377,7 +1418,14 @@ test('package-map hook resolves two versions of a package for different importer
         indexed: ['index', 'index'],
         missingKey: ['ERR_PACKAGE_MAP_KEY_NOT_FOUND', 'ERR_PACKAGE_MAP_KEY_NOT_FOUND'],
         undeclared: ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
-        notExported: 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+        notExported: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+        // Node resolves a trailing slash to the package's directory, which
+        // exports can't export, and which an import can't load
+        directories: {
+            'dual/': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+            'plain/': [mapProjectUrl('packages/plain/'), 'ERR_UNSUPPORTED_DIR_IMPORT', 'main'],
+            'plain/lib/': [mapProjectUrl('packages/plain/lib/'), 'ERR_UNSUPPORTED_DIR_IMPORT']
+        }
     });
 });
 
@@ -1493,7 +1541,7 @@ const invalidMapEntry = `import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const errors = [];
-for (const resolve of [() => import.meta.resolve('dependency'), () => require.resolve('dependency')]) {
+for (const resolve of [() => import.meta.resolve('dependency'), () => require('dependency')]) {
     try {
         resolve();
     } catch ({ name, code, message }) {

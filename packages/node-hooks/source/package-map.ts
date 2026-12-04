@@ -133,10 +133,17 @@ function resolveInPackage(
     const { directory, subpath } = target;
     const { conditions, parentURL } = context;
     const pkg = readPackage(directory);
+    const isRequire = conditions.includes('require');
+    // `pkg/` names the package's directory, rather than its entry point
+    const namesDirectory = !subpath && specifier.endsWith('/');
 
     let url: string;
 
     if (pkg?.exports) {
+        if (namesDirectory) {
+            throw notExportedError(directory, importer);
+        }
+
         url = resolvePackageExports(
             pkg.exports,
             directory,
@@ -144,14 +151,18 @@ function resolveInPackage(
             conditions,
             getResolveExports()
         );
-    } else if (conditions.includes('require')) {
+    } else if (isRequire) {
         // Node's CommonJS resolution tries extensions, directories, and the
         // `main`, which a trailing slash keeps to the package's directory
         return nextResolve(`${directory}/${subpath}`, context);
-    } else if (subpath) {
+    } else if (subpath || namesDirectory) {
         url = new URL(subpath, pathToFileUrl(`${directory}/`)).href;
     } else {
         url = resolveLegacyMain(directory, pkg?.main, importer);
+    }
+
+    if (!isRequire && url.endsWith('/')) {
+        throw directoryImportError(url, importer);
     }
 
     return {
@@ -212,6 +223,32 @@ function notFoundError(
             `Cannot find package '${specifier}' imported from ${importer.path}`
         ),
         { code: 'ERR_MODULE_NOT_FOUND' }
+    );
+}
+
+/**
+ * Node's error for `pkg/` where the package has `exports`, whose keys can't
+ * export the subpath `./`
+ */
+function notExportedError(directory: string, importer: Importer): Error {
+    return Object.assign(
+        new Error(
+            `Package subpath './' is not defined by "exports" in ${directory}/package.json imported from ${importer.path}`
+        ),
+        { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }
+    );
+}
+
+/**
+ * Node's error for an import of a directory. Its `url` is what
+ * `import.meta.resolve()` gives, as Node's error does.
+ */
+function directoryImportError(url: string, importer: Importer): Error {
+    return Object.assign(
+        new Error(
+            `Directory import '${fileUrlToPath(url)}' is not supported resolving ES modules imported from ${importer.path}`
+        ),
+        { code: 'ERR_UNSUPPORTED_DIR_IMPORT', url }
     );
 }
 
