@@ -3,11 +3,11 @@
 Shared configuration and Node module hooks for TypeScript projects, published
 under the `@snovader` scope as three packages, each with a version of its own:
 
-| Package                                     | What it has                                                                   |
-| ------------------------------------------- | ----------------------------------------------------------------------------- |
-| [@snovader/tsconfig](packages/tsconfig)     | TypeScript 7 configurations for Node, browsers, workers, and Preact           |
-| [@snovader/oxc-config](packages/oxc-config) | oxfmt and oxlint configurations, with presets for Vitest, hypotes, and Preact |
-| [@snovader/node-hooks](packages/node-hooks) | Node module hooks: TypeScript stripped with oxc, byte imports, and Yarn PnP   |
+| Package                                     | What it has                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [@snovader/tsconfig](packages/tsconfig)     | TypeScript 7 configurations for Node, browsers, workers, and Preact                       |
+| [@snovader/oxc-config](packages/oxc-config) | oxfmt and oxlint configurations, with presets for Vitest, hypotes, and Preact             |
+| [@snovader/node-hooks](packages/node-hooks) | Node module hooks: TypeScript stripped with oxc, byte imports, Yarn PnP, and package maps |
 
 The configurations hold what suits any project. A project extends them, and adds
 its own paths and exceptions. `@snovader/oxc-config` needs Node 26 or later, and
@@ -109,7 +109,7 @@ Node's own stripping detaches an `ArrayBuffer` once a module is large enough.
 From then on, V8's optimized code checks every access to a typed array for a
 detached buffer, for the rest of the process. The
 [package's README](packages/node-hooks) has the measurements, and the hooks for
-imports of bytes, a resolution cache, and Yarn PnP.
+imports of bytes, a resolution cache, Yarn PnP, and package maps.
 
 ## What stays local
 
@@ -172,8 +172,8 @@ release.
 
 `yarn check` checks the formatting, lints, and checks the types of the
 repository, with its own packages' configurations. Then it runs the tests, which
-pack each package with Yarn and install it in temporary projects, with npm into
-`node_modules` and with Yarn PnP, and run the tools and hooks there.
+pack each package with Yarn and install it in temporary projects, with npm or
+Yarn into `node_modules` and with Yarn PnP, and run the tools and hooks there.
 [`AGENTS.md`](AGENTS.md) has the guidelines for changing the packages, and the
 checks that CI runs.
 

@@ -11,8 +11,9 @@ intent, not a requirement to preserve every detail.
   `oxlint/index.ts` the base rules, `vitest.ts`, `hypotes.ts`, and `preact.ts`
   the rules of their presets, and `oxlint/plugin.ts` the package's own rule. In
   `@snovader/node-hooks`, `typescript.ts` strips types, `bytes.ts` loads bytes,
-  `cache.ts` caches resolutions, `pnp.ts` resolves through Yarn PnP, and
-  `internal/` holds what they share.
+  `cache.ts` caches resolutions, `pnp.ts` resolves through Yarn PnP,
+  `package-map.ts` resolves through a package map, and `internal/` holds what
+  they share, such as `internal/package-map.ts`'s map.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -183,6 +184,10 @@ intent, not a requirement to preserve every detail.
 - The hooks are synchronous, for `module.registerHooks`. Where a hook does what
   Node does, match Node's behavior, and list each difference in the README's
   differences from Node's stripping or limitations.
+- The package-map hook follows Node 26's `--experimental-package-map`, whose
+  source is `lib/internal/modules/package_map.js`. On a Node that has the
+  option, the tests compare the hook's resolutions with Node's for the same map,
+  and skip where it's missing: Node 24.12 and 26.0 don't have it.
 - The hooks handle Windows paths, on drives and UNC shares, which the tests
   check by simulating Windows on Linux and macOS: a probe sets
   `process.platform` and replaces `fs`. CI has no Windows job, so the README
