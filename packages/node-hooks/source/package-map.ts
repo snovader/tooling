@@ -1,65 +1,66 @@
 import type { ResolveHookSync } from 'node:module';
-import path from 'node:path/posix';
 import process from 'node:process';
-import { importerName, moduleNotFoundError } from './internal/errors.ts';
+import { importNotFoundError, moduleNotFoundError } from './internal/errors.ts';
 import { isFile } from './internal/files.ts';
-import { PackageMap, type Importer } from './internal/package-map.ts';
+import { PackageMap } from './internal/package-map.ts';
 import { resolvePackageSubpath } from './internal/package-resolution.ts';
-import { isBareSpecifier } from './internal/packages.ts';
+import { isBareSpecifier, type PackageTarget } from './internal/packages.ts';
+import { importerOf, type Importer } from './internal/resolve-context.ts';
+import { resolveSubpathImport } from './internal/subpath-imports.ts';
 import {
     appendUrlSearchAndHash,
     fileUrlToPath,
     findUp,
     isFileUrl,
     joinPath,
-    normalizePath,
-    pathToFileUrl
+    pathToFileUrl,
+    workingDirectory
 } from './internal/url.ts';
 
 const mapOption = '--experimental-package-map';
 const mapFileName = 'node_modules/.package-map.json';
 
-// The map once it's found, null where there is none, and the error of
-// loading it, which every bare specifier after it throws
-let packageMap: PackageMap | null | undefined;
+// The map's path once it's searched for, null where there is none
+let packageMapPath: string | null | undefined;
+// The map once it's loaded, and the error of loading it, which every
+// resolution through the map throws after it
+let packageMap: PackageMap | undefined;
 let packageMapError: Error | undefined;
 
 /**
  * Resolves bare specifiers through a package map, as Node's
  * `--experimental-package-map` does: an importer's package can import the
  * packages that its dependencies in the map name, and no others. Resolves a
- * subpath of the package as Node does, and throws Node's errors where it
- * fails. Defers other specifiers to the next hook, and every specifier where
- * there is no map.
+ * subpath of the package as Node does, and subpath imports, whose targets
+ * that name packages resolve through the map too. Throws Node's errors where
+ * a resolution fails. Defers other specifiers to the next hook, and every
+ * specifier where there is no map.
  */
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     const { parentURL, conditions } = context;
-    if (!isBareSpecifier(specifier) || (parentURL && !isFileUrl(parentURL))) {
+    const isSubpathImport = specifier[0] === '#';
+
+    if (
+        (!isSubpathImport && !isBareSpecifier(specifier)) ||
+        (parentURL && !isFileUrl(parentURL)) ||
+        !findPackageMap()
+    ) {
         return nextResolve(specifier, context);
     }
 
-    const map = getPackageMap();
-    if (!map) {
+    const importer = importerOf(parentURL);
+    const url = isSubpathImport
+        ? resolveSubpathImport({
+              specifier,
+              importer,
+              conditions,
+              findPackage: findImportedPackage
+          })
+        : resolveBareSpecifier(specifier, importer, conditions);
+
+    if (!url) {
         return nextResolve(specifier, context);
     }
-
-    const importer = parentURL
-        ? importerOfFile(parentURL)
-        : importerOfWorkingDirectory();
-
-    const target = map.resolve(specifier, importer);
-    if (!target) {
-        throw moduleNotFoundError(specifier, importer.path, conditions);
-    }
-
-    const url = resolvePackageSubpath({
-        specifier,
-        directory: target.directory,
-        subpath: target.subpath,
-        conditions,
-        importerPath: importer.path,
-        parentURL
-    });
 
     return {
         url: appendUrlSearchAndHash(url, specifier, parentURL),
@@ -67,41 +68,76 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     };
 };
 
-function importerOfFile(parentURL: string): Importer {
-    const filePath = fileUrlToPath(parentURL);
+/** Resolves a bare specifier in the package that the map names */
+function resolveBareSpecifier(
+    specifier: string,
+    importer: Importer,
+    conditions: string[]
+): string {
+    const target = getPackageMap()?.resolve(specifier, importer);
+    if (!target) {
+        throw moduleNotFoundError(specifier, importer.path, conditions);
+    }
 
-    return { path: filePath, directory: path.dirname(filePath) };
+    return resolvePackageSubpath({
+        specifier,
+        directory: target.directory,
+        subpath: target.subpath,
+        conditions,
+        importer
+    });
 }
 
 /**
- * An entry point without a parent resolves from the working directory, which
- * errors name with a trailing slash, as Node's do
+ * Finds the package that a target of `imports` names, which the package of
+ * the package.json has to declare in the map. Throws an import's error where
+ * it doesn't, which a `require()` turns into its own, as Node does.
  */
-function importerOfWorkingDirectory(): Importer {
-    return {
-        path: importerName(undefined),
-        directory: normalizePath(process.cwd())
-    };
+function findImportedPackage(
+    specifier: string,
+    importer: Importer
+): PackageTarget {
+    const target = getPackageMap()?.resolve(specifier, importer);
+    if (!target) {
+        throw importNotFoundError(specifier, importer.path);
+    }
+
+    return target;
 }
 
 /**
- * Finds and loads the map once, on the first bare specifier, and gives the
- * same map, or throws the same error, for every specifier after it
+ * Finds the map's path once, on the first bare specifier or subpath import,
+ * and gives it, or null where there is none, for every specifier after it
+ */
+function findPackageMap(): string | null {
+    if (packageMapPath === undefined) {
+        packageMapPath = findPackageMapPath() ?? null;
+    }
+
+    return packageMapPath;
+}
+
+/**
+ * Loads the map once, where a resolution first needs it, as Node does, and
+ * gives the same map, or throws the same error, for every resolution after
+ * it. Gives null where there is no map.
  */
 function getPackageMap(): PackageMap | null {
     if (packageMapError) {
         throw packageMapError;
     }
 
-    if (packageMap === undefined) {
-        try {
-            const mapPath = findPackageMapPath();
-            packageMap = mapPath ? PackageMap.load(mapPath) : null;
-        } catch (error) {
-            // Loading throws the map's errors and those of fs
-            packageMapError = error as Error;
-            throw error;
-        }
+    const mapPath = findPackageMap();
+    if (!mapPath) {
+        return null;
+    }
+
+    try {
+        packageMap ??= PackageMap.load(mapPath);
+    } catch (error) {
+        // Loading throws the map's errors and those of fs
+        packageMapError = error as Error;
+        throw error;
     }
 
     return packageMap;
@@ -121,7 +157,7 @@ function findPackageMapPath(): string | undefined {
         return fileUrlToPath(pathToFileUrl(option));
     }
 
-    return findNearestMapFile(normalizePath(process.cwd()));
+    return findNearestMapFile(workingDirectory());
 }
 
 /** The last value of the option, as `--option=value` or `--option value` */

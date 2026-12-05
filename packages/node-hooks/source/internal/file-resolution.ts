@@ -31,8 +31,11 @@ export interface RequireFileRequest {
     importerPath: string;
 }
 
-// The extensions that require() tries, the keys of Module._extensions
-const requireExtensions = ['.js', '.json', '.node'];
+/**
+ * The extensions that `require()` tries, in its order, the keys of
+ * Module._extensions. An import of a package without `exports` tries them too.
+ */
+export const requireExtensions: readonly string[] = ['.js', '.json', '.node'];
 
 // A request that ends with `/`, `/.`, or `/..`, or is `.` or `..`
 const directoryRequestPattern = /(?:^|\/)\.{0,2}$/;
@@ -119,7 +122,8 @@ function resolveDirectory(
     return filePath;
 }
 
-function findWithExtension(basePath: string): string | undefined {
+/** The first file that a path names with one of `requireExtensions` */
+export function findWithExtension(basePath: string): string | undefined {
     for (const extension of requireExtensions) {
         if (isFile(`${basePath}${extension}`)) {
             return `${basePath}${extension}`;

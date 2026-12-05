@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { nodeError } from './errors.ts';
-import { parsePackageRequest } from './packages.ts';
+import { parsePackageRequest, type PackageTarget } from './packages.ts';
+import { importerDirectory, type Importer } from './resolve-context.ts';
 import {
     fileUrlToPath,
     findUp,
@@ -15,25 +16,6 @@ interface MappedPackage {
     directory: string;
     /** The parsed object, whose own properties map package names to ids */
     dependencies: Record<string, unknown>;
-}
-
-/**
- * The module that imports a bare specifier, and where the map looks up its
- * package. Errors of `exports` take `ImportingModule` instead, which has the
- * URL that one of them names, and which an entry point doesn't have.
- */
-export interface Importer {
-    /** The importing file's path, which errors name */
-    path: string;
-    /** The directory from which its package is looked up */
-    directory: string;
-}
-
-/** The package that a bare specifier names, and its subpath */
-export interface PackageTarget {
-    directory: string;
-    /** `''` for the package's root, without the leading `./` */
-    subpath: string;
 }
 
 /**
@@ -80,13 +62,16 @@ export class PackageMap {
 
     /**
      * Finds the package that a bare specifier names in the dependencies of
-     * the importer's package, or gives undefined where they don't name it.
+     * the importer's package, the nearest that contains the importer's
+     * directory, or gives undefined where they don't name it.
      * Throws `ERR_PACKAGE_MAP_EXTERNAL_FILE` where no package contains the
      * importer, and `ERR_PACKAGE_MAP_KEY_NOT_FOUND` where a dependency names
      * an id that the map lacks.
      */
     resolve(specifier: string, importer: Importer): PackageTarget | undefined {
-        const importerPackage = this.#findContainingPackage(importer.directory);
+        const importerPackage = this.#findContainingPackage(
+            importerDirectory(importer)
+        );
         if (!importerPackage) {
             throw nodeError(
                 'ERR_PACKAGE_MAP_EXTERNAL_FILE',

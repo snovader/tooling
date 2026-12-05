@@ -5,6 +5,7 @@
 // gives into a URL in the package's directory.
 
 import { nodeError } from './errors.ts';
+import type { Importer } from './resolve-context.ts';
 
 /**
  * A target of `exports` or `imports`: a path, a list of fallbacks, conditions
@@ -22,25 +23,17 @@ export type PackageExports = ExportsTarget;
 /** The `imports` of a package.json: targets by specifier, such as `#name` */
 export type PackageImports = Record<string, ExportsTarget>;
 
-/**
- * The module that imports a package, as Node's errors name it, by its path and
- * in one error by its URL. The package-map hook's `Importer` is another thing:
- * the directory where it looks up the importer's package, which is the working
- * directory for an entry point, where Node's errors name no importer.
- */
-export interface ImportingModule {
-    path: string;
-    url: string;
-}
-
 /** What a resolution needs besides the field, and what its errors name */
 export interface PackageResolveContext {
     /** The conditions that select a target, such as `import` and `node` */
     conditions: string[];
     /** The path of the package.json whose field resolves */
     packageJsonPath: string;
-    /** The importing module, where Node's errors name it */
-    importer?: ImportingModule;
+    /**
+     * The importing module, where Node's errors name it, which they do only
+     * where it has a URL
+     */
+    importer?: Importer;
 }
 
 type Field = 'exports' | 'imports';
@@ -518,12 +511,12 @@ function invalidConfigError(
 
     return packageError(
         'ERR_INVALID_PACKAGE_CONFIG',
-        `Invalid package config ${context.packageJsonPath}${importer ? ` while importing ${importer.url}` : ''}. ${reason}`
+        `Invalid package config ${context.packageJsonPath}${importer?.url ? ` while importing ${importer.url}` : ''}. ${reason}`
     );
 }
 
 function importedFrom({ importer }: PackageResolveContext): string {
-    return importer ? ` imported from ${importer.path}` : '';
+    return importer?.url ? ` imported from ${importer.path}` : '';
 }
 
 /** An error with Node's code, and its class: TypeError for two of them */

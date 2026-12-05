@@ -271,7 +271,7 @@ registerHooks({ resolve });
 node --import ./register.mjs app.js
 ```
 
-The hook finds the map once, at the first bare specifier:
+The hook finds the map once, at the first bare specifier or subpath import:
 
 1. the file that `--experimental-package-map` names, in the command's arguments
    or in `NODE_OPTIONS`;
@@ -287,8 +287,8 @@ path otherwise: Node 22.23.5 exits with
 need it, nor Yarn's `nodeExperimentalPackageMap`, which adds it to
 `NODE_OPTIONS`.
 
-The hook resolves bare specifiers that aren't built-in modules. Relative and
-absolute paths, URLs, and subpath imports (`#`) go to the next hook, as do
+The hook resolves bare specifiers that aren't built-in modules, and subpath
+imports (`#`). Relative and absolute paths and URLs go to the next hook, as do
 imports from a module whose URL isn't a `file:` URL. A bare specifier resolves
 in these steps:
 
@@ -303,18 +303,33 @@ in these steps:
    and `.node`, and then a directory's `main` and index file, as Node's CommonJS
    resolution does.
 
+A subpath import resolves through the `imports` of the importer's package.json,
+as Node resolves it with the option:
+
+- A target that names a package, such as `"#dependency": "dependency"`, resolves
+  through the map. The package that contains the package.json has to declare it.
+  It resolves as an import does, for a `require()` too.
+- A target that names a file of the package, such as `"#utils": "./utils.js"`,
+  resolves without the map. A `require()` checks that the file is there.
+- A target that names a built-in module goes to the next hook, as does a subpath
+  import in a package without `imports`.
+
+The hook reads the map where a resolution first needs it, as Node does: at the
+first bare specifier, or subpath import whose target names a package.
+
 Node then detects the module's format as it does without the hook. The hook
 fails where Node's option fails, with Node's codes:
 
-| Case                                               | Error                                                           |
-| -------------------------------------------------- | --------------------------------------------------------------- |
-| The importer's dependencies don't name the package | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
-| No package of the map contains the importer        | `ERR_PACKAGE_MAP_EXTERNAL_FILE`                                 |
-| A dependency names an id that the map doesn't have | `ERR_PACKAGE_MAP_KEY_NOT_FOUND`                                 |
-| The map can't be read, or isn't valid              | `ERR_PACKAGE_MAP_INVALID`                                       |
-| `pkg/` names a package with `exports`              | `ERR_PACKAGE_PATH_NOT_EXPORTED`                                 |
-| An import names a directory, as `pkg/` can         | `ERR_UNSUPPORTED_DIR_IMPORT`                                    |
-| Without `exports`, the file isn't there            | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
+| Case                                                 | Error                                                           |
+| ---------------------------------------------------- | --------------------------------------------------------------- |
+| The importer's dependencies don't name the package   | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
+| A subpath import names a package that isn't declared | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
+| No package of the map contains the importer          | `ERR_PACKAGE_MAP_EXTERNAL_FILE`                                 |
+| A dependency names an id that the map doesn't have   | `ERR_PACKAGE_MAP_KEY_NOT_FOUND`                                 |
+| The map can't be read, or isn't valid                | `ERR_PACKAGE_MAP_INVALID`                                       |
+| `pkg/` names a package with `exports`                | `ERR_PACKAGE_PATH_NOT_EXPORTED`                                 |
+| An import names a directory, as `pkg/` can           | `ERR_UNSUPPORTED_DIR_IMPORT`                                    |
+| Without `exports`, the file isn't there              | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
 
 A trailing slash, as in `pkg/`, names the package's directory. `exports` can't
 export it. Without `exports`, `import.meta.resolve()` gives the directory's URL,
@@ -346,11 +361,12 @@ packages hoisted to the top of `node_modules` too.
 - The hook resolves `exports` as Node does, with Node's errors, but doesn't warn
   with DEP0155 or DEP0166 for a deprecated subpath or target.
 - The hook doesn't resolve symbolic links. It returns the file that `exports`
-  name without checking that it exists. A missing file fails when it loads, with
-  `ENOENT`, where Node fails to resolve it with `ERR_MODULE_NOT_FOUND` or
-  `MODULE_NOT_FOUND`. Leaving the checks to Node made an import of 400 packages
-  take about 50 ms longer, as long as Node's own option. In a package without
-  `exports`, the hook checks the files, as it searches them.
+  name, or that `imports` name for an import, without checking that it exists. A
+  missing file fails when it loads, with `ENOENT`, where Node fails to resolve
+  it with `ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND`. Leaving the checks to
+  Node made an import of 400 packages take about 50 ms longer, as long as Node's
+  own option. In a package without `exports`, the hook checks the files, as it
+  searches them.
 - Where a `require()` finds no file in a package without `exports`, Node's
   option fails with `ENOENT`, as it opens a file named `false`. The hook fails
   with `MODULE_NOT_FOUND`, as Node does without the option. This was checked on
@@ -361,11 +377,24 @@ packages hoisted to the top of `node_modules` too.
 - Where an import fails as a missing file or a directory, Node's message
   suggests the file that `require()` would find, as in
   `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
-- A subpath import whose target is a package name, such as
-  `"#dependency": "dependency"`, resolves as the next hook resolves it. Without
-  Node's option, that's through `node_modules`, whatever the map declares.
-- Once a map fails to load, each bare specifier fails with the same error. Node
-  fails the ones after the first with `ERR_PACKAGE_MAP_EXTERNAL_FILE`.
+- Where a package's `exports` fail a `require()`, Node's option names the
+  importer in the message, as in `imported from /project/main.cjs`. The hook
+  names it only for an import, as Node does without the option. This was checked
+  on Node 26.13.1.
+- Node 24.20 to 24.22, and 26.4 to 26.11, fail a `require()` of any subpath
+  import with their option. They look up the specifier, such as `#utils`, as a
+  package in the map, and fail with `MODULE_NOT_FOUND`, or
+  `ERR_PACKAGE_MAP_EXTERNAL_FILE` outside the map's packages. The hook resolves
+  it through `imports`, as Node 24.23 and 26.12 do. This was checked on Node
+  24.22.3.
+- An empty `imports` target fails with Node's codes, `ERR_MODULE_NOT_FOUND` on
+  import and `MODULE_NOT_FOUND` on require, but with messages of its own.
+- Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in
+  `#/utils.js`, with `ERR_INVALID_MODULE_SPECIFIER`. The hook resolves it, as
+  Node 24.14 and later do.
+- Once a map fails to load, each resolution through the map fails with the same
+  error. Node fails the ones after the first with
+  `ERR_PACKAGE_MAP_EXTERNAL_FILE`.
 - The require stack of `MODULE_NOT_FOUND` names only the importing file.
 - Node warns with DEP0151 when an ES module imports a package's `main` by
   another file name, or its index file, and with DEP0128 when a `require()`
@@ -384,7 +413,7 @@ handles, the hooks after it don't see:
 | cache `resolve`       | built-ins, what it resolved      | a first resolution                      |
 | PnP `resolve`         | built-ins, PnP's packages, paths | other packages, URLs                    |
 | PnP `load`            | files of a known format          | other URLs                              |
-| package-map `resolve` | bare specifiers, through the map | other specifiers, and all without a map |
+| package-map `resolve` | bare specifiers, subpath imports | other specifiers, and all without a map |
 
 A hook that changes the TypeScript of a module, such as one that moves calls
 above its imports, runs on either side of the TypeScript hook:

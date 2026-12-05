@@ -30,6 +30,14 @@ export interface PackageRequest {
     subpath: string;
 }
 
+/** The package that a bare specifier names, found by a hook, and its subpath */
+export interface PackageTarget {
+    /** The package's directory, a path with forward slashes */
+    directory: string;
+    /** `''` for the package's root, without the leading `./` */
+    subpath: string;
+}
+
 const packageCache = new Map<string, PackageData | false>();
 
 // A scheme, such as `node:` or `data:`, or a Windows drive's letter

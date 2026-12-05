@@ -145,6 +145,14 @@ export function joinPath(directory: string, relativePath: string): string {
     return `${directory === '/' ? '' : directory}/${relativePath}`;
 }
 
+/**
+ * The working directory, with forward slashes. It's read on each call, since
+ * a process can change it.
+ */
+export function workingDirectory(): string {
+    return normalizePath(process.cwd());
+}
+
 export function pathToFileUrl(filePath: string): string {
     const normalizedPath = normalizePath(filePath);
 

@@ -1,8 +1,8 @@
 // Errors as Node throws them, with Node's codes, classes, and properties, so
 // that a caller that checks them sees what it sees without the hooks.
 
-import process from 'node:process';
-import { fileUrlToPath, isFileUrl, joinPath, normalizePath } from './url.ts';
+import { isRequire } from './resolve-context.ts';
+import { fileUrlToPath } from './url.ts';
 
 type ErrorClass = new (message: string, options?: ErrorOptions) => Error;
 
@@ -30,19 +30,6 @@ export function nodeError(
 }
 
 /**
- * The importer as Node's errors name it: a file by its path, another module,
- * such as a `data:` URL, by its URL, and the working directory, with a
- * trailing slash, where there is none
- */
-export function importerName(parentURL: string | undefined): string {
-    if (!parentURL) {
-        return joinPath(normalizePath(process.cwd()), '');
-    }
-
-    return isFileUrl(parentURL) ? fileUrlToPath(parentURL) : parentURL;
-}
-
-/**
  * Node's error for a module that it can't find: `ERR_MODULE_NOT_FOUND` for
  * an import, `MODULE_NOT_FOUND` for a `require()`
  */
@@ -51,7 +38,7 @@ export function moduleNotFoundError(
     importerPath: string,
     conditions: string[]
 ): Error {
-    return conditions.includes('require')
+    return isRequire(conditions)
         ? requireNotFoundError(specifier, importerPath)
         : importNotFoundError(specifier, importerPath);
 }
