@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import module, {
     isBuiltin,
     type LoadHookSync,
@@ -10,6 +9,7 @@ import {
     resolveImportFile,
     resolveRequireFile
 } from './internal/file-resolution.ts';
+import { fs } from './internal/fs.ts';
 import { resolvePackageSubpath } from './internal/package-resolution.ts';
 import {
     getFileFormat,

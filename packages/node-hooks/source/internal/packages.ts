@@ -1,10 +1,10 @@
-import fs from 'node:fs';
 import {
     isBuiltin,
     type ModuleFormat,
     type ResolveFnOutput
 } from 'node:module';
 import type { PackageExports, PackageImports } from './exports.ts';
+import { fs } from './fs.ts';
 import {
     directoryOf,
     extnameFromUrl,

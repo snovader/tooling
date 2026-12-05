@@ -1,5 +1,5 @@
-import fs from 'node:fs';
 import { nodeError } from './errors.ts';
+import { fs } from './fs.ts';
 import { parsePackageRequest, type PackageTarget } from './packages.ts';
 import { importerDirectory, type Importer } from './resolve-context.ts';
 import {

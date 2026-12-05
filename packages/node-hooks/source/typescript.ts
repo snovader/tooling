@@ -3,7 +3,6 @@ import {
     type LoadHookSync,
     type ModuleSource
 } from 'node:module';
-import process from 'node:process';
 import type { JsxOptions, OxcError, TransformOptions } from 'oxc-transform';
 import type * as OxcTransform from 'oxc-transform';
 import { getFileFormat } from './internal/packages.ts';
