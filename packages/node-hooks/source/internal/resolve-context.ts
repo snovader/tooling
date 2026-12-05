@@ -7,6 +7,7 @@ import {
     isFileUrl,
     joinPath,
     pathToFileUrl,
+    trimTrailingSlash,
     workingDirectory
 } from './url.ts';
 
@@ -54,11 +55,14 @@ export function importerBaseUrl(importer: Importer): string {
 }
 
 /**
- * The directory that a file's importer resolves from, which an entry point
- * has in the working directory
+ * The directory that an importer resolves from: a file's, or a directory
+ * itself, as the working directory is for an entry point, and for what
+ * `--import` names
  */
-export function importerDirectory(importer: Importer): string {
-    return importer.url ? path.dirname(importer.path) : workingDirectory();
+export function importerDirectory({ path: importerPath }: Importer): string {
+    return importerPath[importerPath.length - 1] === '/'
+        ? trimTrailingSlash(importerPath)
+        : path.dirname(importerPath);
 }
 
 /** Whether a resolution is for a `require()`, whose conditions have it */

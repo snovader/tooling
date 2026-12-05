@@ -1499,7 +1499,10 @@ function mappedPackages(): Record<string, unknown> {
         imports: {
             url: mapProjectUrl('packages/imports'),
             dependencies: { dual: 'dual', plain: 'plain', lib: 'lib@2', missing: 'gone' }
-        }
+        },
+        // A package inside the project's, which declares what the project doesn't
+        'scope-app': { url: mapProjectUrl('scope/app'), dependencies: { announce: 'announce' } },
+        announce: { url: mapProjectUrl('packages/announce') }
     };
 }
 
@@ -1685,6 +1688,63 @@ test('package-map hook throws for an importer outside every package of the map, 
             { cwd: mapProject }
         ) as Record<string, unknown[]>;
         assert.deepEqual(comparableImports(hooked), comparableImports(native));
+    }
+});
+
+/**
+ * A package whose parent directory has a package.json with imports of its
+ * own. What `--import` names resolves from the working directory, whose URL
+ * ends with `/`. Each module that `--import` loads records itself.
+ */
+const scopeApp = join(mapProject, 'scope/app');
+const scopeHooks = {
+    pnp: "import { registerHooks } from 'node:module';\nimport { resolve } from '@snovader/node-hooks/pnp';\n\nregisterHooks({ resolve });\n",
+    'package-map': packageMapRegister
+};
+writeFiles(mapProject, {
+    'scope/package.json': {
+        type: 'module',
+        imports: { '#setup': './parent.js', '#*': './parent.js' }
+    },
+    'scope/parent.js': "globalThis.loaded = [...(globalThis.loaded ?? []), 'parent'];\n",
+    'scope/app/package.json': {
+        name: 'scope-app',
+        type: 'module',
+        imports: { '#setup': './setup.js', '#*': './src/*.js' }
+    },
+    'scope/app/setup.js': "globalThis.loaded = [...(globalThis.loaded ?? []), 'app'];\n",
+    'scope/app/register-pnp.mjs': scopeHooks.pnp,
+    'scope/app/register-package-map.mjs': scopeHooks['package-map'],
+    // A subpath import's `?` is part of its key, which a pattern substitutes
+    'scope/app/main.js': `console.log(JSON.stringify({ loaded: globalThis.loaded, util: import.meta.resolve('#util?v=1') }));\n`,
+    'packages/announce/package.json': { name: 'announce', type: 'module', exports: './index.js' },
+    'packages/announce/index.js':
+        "globalThis.loaded = [...(globalThis.loaded ?? []), 'announce'];\n"
+});
+
+const scopeAppUrl = pathToFileURL(scopeApp).href;
+
+for (const hook of ['pnp', 'package-map'] as const) {
+    test(`${hook} hook resolves what --import names from the working directory, and keeps the ? of a subpath import in its key, as Node does`, () => {
+        const args = ['--import', '#setup', 'main.js'];
+        const hooked = nodeJson(['--import', `./register-${hook}.mjs`, ...args], { cwd: scopeApp });
+
+        assert.deepEqual(hooked, { loaded: ['app'], util: `${scopeAppUrl}/src/util?v=1.js` });
+        assert.deepEqual(hooked, nodeJson(args, { cwd: scopeApp }));
+    });
+}
+
+test("package-map hook resolves a package that --import names in the working directory's package of the map, as Node does", () => {
+    const args = ['--import', 'announce', 'main.js'];
+    const hooked = nodeJson(['--import', './register-package-map.mjs', ...args], { cwd: scopeApp });
+
+    assert.deepEqual(hooked, { loaded: ['announce'], util: `${scopeAppUrl}/src/util?v=1.js` });
+    if (hasNativePackageMap) {
+        const native = nodeJson(
+            ['--experimental-package-map=../../node_modules/.package-map.json', ...args],
+            { cwd: scopeApp }
+        );
+        assert.deepEqual(hooked, native);
     }
 });
 

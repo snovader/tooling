@@ -10,8 +10,8 @@ import {
     fileUrlToPath,
     findUp,
     joinPath,
-    parentDirectory,
-    pathToFileUrl
+    pathToFileUrl,
+    urlDirectory
 } from './url.ts';
 
 export interface PackageData {
@@ -92,11 +92,12 @@ export function packageJsonPath(directory: string): string {
 }
 
 /**
- * Finds the nearest package.json above a file without leaving the file's
- * `node_modules` directory.
+ * Finds the nearest package.json above a file, or in a directory whose URL
+ * ends with `/` and above it, as Node finds `./package.json` relative to the
+ * URL, without leaving the `node_modules` directory
  */
 export function readPackageScope(urlString: string): PackageData | undefined {
-    const directory = parentDirectory(fileUrlToPath(urlString));
+    const directory = urlDirectory(fileUrlToPath(urlString));
     if (directory == null) {
         return undefined;
     }

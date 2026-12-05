@@ -83,6 +83,18 @@ export function parentDirectory(filePath: string): string | undefined {
 }
 
 /**
+ * The directory that a path from `fileUrlToPath` resolves relative paths
+ * from, as its URL does: the path itself where it ends with `/`, as the
+ * working directory's URL does, and otherwise its parent, which is undefined
+ * at the root
+ */
+export function urlDirectory(filePath: string): string | undefined {
+    return filePath[filePath.length - 1] === '/'
+        ? trimTrailingSlash(filePath)
+        : parentDirectory(filePath);
+}
+
+/**
  * Calls `visit` with a directory from `fileUrlToPath`, and then with each of
  * its parents up to the root, until it gives a result other than undefined,
  * which it returns
@@ -169,13 +181,17 @@ export function pathToFileUrl(filePath: string): string {
     ).href;
 }
 
-/** Carries a specifier's search and hash over to the URL it resolved to */
+/**
+ * Carries a specifier's search and hash over to the URL it resolved to. A
+ * subpath import has none: its `#`, and any `?` or `#` after it, are part of
+ * the key that it looks up in `imports`.
+ */
 export function appendUrlSearchAndHash(
     urlString: string,
     specifier: string,
     base?: string
 ): string {
-    if (searchOrTrailingHashPattern.test(specifier)) {
+    if (specifier[0] !== '#' && searchOrTrailingHashPattern.test(specifier)) {
         const parsedUrl = URL.parse(specifier, base);
         if (parsedUrl?.search || parsedUrl?.hash) {
             const url = new URL(
