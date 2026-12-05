@@ -22,7 +22,7 @@ import {
     type PackageTarget
 } from './packages.ts';
 import { isRequire, type Importer } from './resolve-context.ts';
-import { joinPath, pathToFileUrl, resolvePath } from './url.ts';
+import { fileUrlToPath, joinPath, pathToFileUrl, resolvePath } from './url.ts';
 
 /** A bare specifier whose package's directory a hook has found */
 export interface PackageSubpathRequest extends PackageTarget {
@@ -41,6 +41,13 @@ const legacyMainSuffixes = [
     ...requireExtensions.map(extension => `/index${extension}`)
 ];
 const repeatedSlashPattern = /\/{2,}/g;
+
+// The entry point of each package without `exports` that an import found, by
+// the package's directory, whose package.json `readPackage` reads once. Like
+// the cache hook's resolutions, it outlives a file that's removed later in
+// the process, which then fails as it loads. A failure isn't remembered, so a
+// file that's added later is found.
+const legacyMainUrls = new Map<string, string>();
 
 /**
  * Resolves a subpath of a package whose directory is known, to a URL, as
@@ -146,13 +153,33 @@ function resolveLegacyImport(
 }
 
 /**
+ * Finds the entry point of a package without `exports` for an import, and
+ * remembers it for the package's directory. Throws `ERR_MODULE_NOT_FOUND`
+ * where it finds none, each time it's asked.
+ */
+function resolveLegacyMain(
+    directory: string,
+    main: string | undefined,
+    importerPath: string
+): string {
+    // Node 24 has no Map.prototype.getOrInsertComputed
+    let url = legacyMainUrls.get(directory);
+    if (url == null) {
+        url = findLegacyMain(directory, main, importerPath);
+        legacyMainUrls.set(directory, url);
+    }
+
+    return url;
+}
+
+/**
  * Finds the entry point of a package without `exports` for an import: its
  * `main`, with the suffixes that Node tries, or its index file. As in Node, a
  * suffix is tried on the path of `main`, and the file that's found is the URL
  * of `main` with the suffix, which is another file where `main` ends with
  * `/`, or is `.`, and can be missing.
  */
-function resolveLegacyMain(
+function findLegacyMain(
     directory: string,
     main: string | undefined,
     importerPath: string
@@ -161,10 +188,15 @@ function resolveLegacyMain(
 
     if (main && mainPath) {
         for (const suffix of legacyMainSuffixes) {
-            if (isFile(`${mainPath}${suffix}`)) {
+            const filePath = `${mainPath}${suffix}`;
+            if (isFile(filePath)) {
                 const url = packageUrl(directory, mainWithSuffix(main, suffix));
 
-                return resolveImportFile(url, importerPath);
+                // The URL names the file that was found, unless `main` ends
+                // with `/` or is `.`, where the file it names is checked
+                return fileUrlToPath(url) === filePath
+                    ? url
+                    : resolveImportFile(url, importerPath);
             }
         }
     }
