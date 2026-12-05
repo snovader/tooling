@@ -1,11 +1,12 @@
 import fs from 'node:fs';
-import path from 'node:path/posix';
+import { nodeError } from './errors.ts';
 import { parsePackageRequest } from './packages.ts';
 import {
     fileUrlToPath,
+    findUp,
     normalizePath,
-    pathRootLength,
-    pathToFileUrl
+    pathToFileUrl,
+    trimTrailingSlash
 } from './url.ts';
 
 /** A package of the map, by the directory that its `url` names */
@@ -87,11 +88,9 @@ export class PackageMap {
     resolve(specifier: string, importer: Importer): PackageTarget | undefined {
         const importerPackage = this.#findContainingPackage(importer.directory);
         if (!importerPackage) {
-            throw Object.assign(
-                new Error(
-                    `Cannot resolve "${specifier}" from "${importer.path}": file is not within any package defined in ${this.#path}`
-                ),
-                { code: 'ERR_PACKAGE_MAP_EXTERNAL_FILE' }
+            throw nodeError(
+                'ERR_PACKAGE_MAP_EXTERNAL_FILE',
+                `Cannot resolve "${specifier}" from "${importer.path}": file is not within any package defined in ${this.#path}`
             );
         }
 
@@ -105,11 +104,9 @@ export class PackageMap {
         const target =
             typeof id === 'string' ? this.#packages.get(id) : undefined;
         if (!target) {
-            throw Object.assign(
-                new Error(
-                    `Package key "${String(id)}" referenced in dependencies but not defined in ${this.#path}`
-                ),
-                { code: 'ERR_PACKAGE_MAP_KEY_NOT_FOUND' }
+            throw nodeError(
+                'ERR_PACKAGE_MAP_KEY_NOT_FOUND',
+                `Package key "${String(id)}" referenced in dependencies but not defined in ${this.#path}`
             );
         }
 
@@ -194,6 +191,7 @@ export class PackageMap {
             );
         }
 
+        // A `url` such as `..` resolves to a directory with a trailing slash
         return trimTrailingSlash(directory);
     }
 
@@ -203,34 +201,20 @@ export class PackageMap {
      * the walk passed.
      */
     #findContainingPackage(directory: string): MappedPackage | undefined {
-        const start = trimTrailingSlash(directory);
-        const rootLength = pathRootLength(start);
         const passed: string[] = [];
 
-        let found: MappedPackage | null = null;
-        let current = start;
+        // A directory that the walk passed before gives its package, or null
+        const found =
+            findUp(trimTrailingSlash(directory), current => {
+                const mappedPackage =
+                    this.#packagesByDirectory.get(current) ??
+                    this.#containingPackages.get(current);
+                if (mappedPackage === undefined) {
+                    passed.push(current);
+                }
 
-        while (true) {
-            const mappedPackage = this.#packagesByDirectory.get(current);
-            if (mappedPackage) {
-                found = mappedPackage;
-                break;
-            }
-
-            const cached = this.#containingPackages.get(current);
-            if (cached !== undefined) {
-                found = cached;
-                break;
-            }
-
-            passed.push(current);
-
-            const parent = path.dirname(current);
-            if (parent === current || parent.length < rootLength) {
-                break;
-            }
-            current = parent;
-        }
+                return mappedPackage;
+            }) ?? null;
 
         for (const passedDirectory of passed) {
             this.#containingPackages.set(passedDirectory, found);
@@ -240,32 +224,15 @@ export class PackageMap {
     }
 }
 
-/**
- * Removes a directory's trailing slash, which a `url` such as `..` resolves
- * to, except at a root, so that it compares with `path.dirname`'s results
- */
-function trimTrailingSlash(directory: string): string {
-    if (
-        directory.length > pathRootLength(directory) &&
-        directory[directory.length - 1] === '/'
-    ) {
-        return directory.slice(0, -1);
-    }
-
-    return directory;
-}
-
 /** Node's error for a map that can't be used, a SyntaxError */
 function invalidMapError(
     mapPath: string,
     reason: string,
     cause?: unknown
-): SyntaxError {
-    return Object.assign(
-        new SyntaxError(
-            `Invalid package-map.json at "${mapPath}": ${reason}`,
-            cause === undefined ? undefined : { cause }
-        ),
-        { code: 'ERR_PACKAGE_MAP_INVALID' }
+): Error {
+    return nodeError(
+        'ERR_PACKAGE_MAP_INVALID',
+        `Invalid package-map.json at "${mapPath}": ${reason}`,
+        { errorClass: SyntaxError, cause }
     );
 }

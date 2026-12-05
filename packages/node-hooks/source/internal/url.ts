@@ -1,3 +1,4 @@
+import path from 'node:path/posix';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -55,20 +56,97 @@ export function fileUrlToPath(urlString: string): string {
  * directory that a walk up its parents reaches: `/`, or on Windows a drive's
  * `C:` or a UNC share's `//server/share`.
  */
-export function pathRootLength(path: string): number {
+export function pathRootLength(filePath: string): number {
     if (!isWindows) {
         return 1;
     }
 
-    if (path[1] === ':') {
+    if (filePath[1] === ':') {
         return 2;
     }
 
-    return uncRootPattern.exec(path)?.[0].length ?? path.length;
+    return uncRootPattern.exec(filePath)?.[0].length ?? filePath.length;
 }
 
-export function pathToFileUrl(path: string): string {
-    const normalizedPath = normalizePath(path);
+/**
+ * The parent of a path from `fileUrlToPath`, or undefined at its root. Past a
+ * Windows root, `path.dirname` would give the relative `.`, which names the
+ * working directory.
+ */
+export function parentDirectory(filePath: string): string | undefined {
+    const parent = path.dirname(filePath);
+    if (parent === filePath || parent.length < pathRootLength(filePath)) {
+        return undefined;
+    }
+
+    return parent;
+}
+
+/**
+ * Calls `visit` with a directory from `fileUrlToPath`, and then with each of
+ * its parents up to the root, until it gives a result other than undefined,
+ * which it returns
+ */
+export function findUp<T>(
+    directory: string,
+    visit: (directory: string) => T | undefined
+): T | undefined {
+    let current: string | undefined = directory;
+
+    while (current !== undefined) {
+        const result = visit(current);
+        if (result !== undefined) {
+            return result;
+        }
+
+        current = parentDirectory(current);
+    }
+
+    return undefined;
+}
+
+/**
+ * Resolves a relative path against a directory from `fileUrlToPath`, as
+ * `path.resolve` does: without `.` and `..` segments, which stop at the root,
+ * and without a trailing slash
+ */
+export function resolvePath(directory: string, relativePath: string): string {
+    const rootLength = pathRootLength(directory);
+    const resolved = path.join('/', directory.slice(rootLength), relativePath);
+
+    // A Windows root has no slash of its own to keep
+    return trimTrailingSlash(
+        rootLength === 1
+            ? resolved
+            : `${directory.slice(0, rootLength)}${resolved}`
+    );
+}
+
+/**
+ * Removes a path's trailing slash, except at a root, so that it compares
+ * with `path.dirname`'s results
+ */
+export function trimTrailingSlash(filePath: string): string {
+    if (
+        filePath.length > pathRootLength(filePath) &&
+        filePath[filePath.length - 1] === '/'
+    ) {
+        return filePath.slice(0, -1);
+    }
+
+    return filePath;
+}
+
+/**
+ * Joins a directory from `fileUrlToPath` and a relative path with a slash.
+ * `path.join` would turn the `//` of a UNC share into `/`.
+ */
+export function joinPath(directory: string, relativePath: string): string {
+    return `${directory === '/' ? '' : directory}/${relativePath}`;
+}
+
+export function pathToFileUrl(filePath: string): string {
+    const normalizedPath = normalizePath(filePath);
 
     if (plainPathPattern.test(normalizedPath)) {
         return isWindows
@@ -107,6 +185,6 @@ export function appendUrlSearchAndHash(
  * Turns a Windows path's backslashes into forward slashes. Elsewhere a
  * backslash belongs to a file name, and the path stays as it is.
  */
-export function normalizePath(path: string): string {
-    return isWindows ? path.replaceAll('\\', '/') : path;
+export function normalizePath(filePath: string): string {
+    return isWindows ? filePath.replaceAll('\\', '/') : filePath;
 }
