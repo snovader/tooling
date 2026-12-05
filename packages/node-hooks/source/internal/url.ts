@@ -83,6 +83,18 @@ export function parentDirectory(filePath: string): string | undefined {
 }
 
 /**
+ * The directory that a URL, or a path from `fileUrlToPath`, resolves relative
+ * references from: itself where it ends with `/`, as the working directory's
+ * URL does, without the slash, and otherwise its parent, as `path.dirname`
+ * gives it. A Windows root keeps its slash.
+ */
+export function directoryOf(urlOrPath: string): string {
+    return urlOrPath[urlOrPath.length - 1] === '/'
+        ? trimTrailingSlash(urlOrPath)
+        : path.dirname(urlOrPath);
+}
+
+/**
  * Calls `visit` with a directory from `fileUrlToPath`, and then with each of
  * its parents up to the root, until it gives a result other than undefined,
  * which it returns
@@ -145,6 +157,14 @@ export function joinPath(directory: string, relativePath: string): string {
     return `${directory === '/' ? '' : directory}/${relativePath}`;
 }
 
+/**
+ * The working directory, with forward slashes. It's read on each call, since
+ * a process can change it.
+ */
+export function workingDirectory(): string {
+    return normalizePath(process.cwd());
+}
+
 export function pathToFileUrl(filePath: string): string {
     const normalizedPath = normalizePath(filePath);
 
@@ -161,13 +181,17 @@ export function pathToFileUrl(filePath: string): string {
     ).href;
 }
 
-/** Carries a specifier's search and hash over to the URL it resolved to */
+/**
+ * Carries a specifier's search and hash over to the URL it resolved to. A
+ * subpath import has none: its `#`, and any `?` or `#` after it, are part of
+ * the key that it looks up in `imports`.
+ */
 export function appendUrlSearchAndHash(
     urlString: string,
     specifier: string,
     base?: string
 ): string {
-    if (searchOrTrailingHashPattern.test(specifier)) {
+    if (specifier[0] !== '#' && searchOrTrailingHashPattern.test(specifier)) {
         const parsedUrl = URL.parse(specifier, base);
         if (parsedUrl?.search || parsedUrl?.hash) {
             const url = new URL(

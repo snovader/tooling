@@ -3,8 +3,8 @@ import {
     type ResolveFnOutput,
     type ResolveHookSync
 } from 'node:module';
-import path from 'node:path/posix';
 import { resolveBuiltin } from './internal/packages.ts';
+import { directoryOf } from './internal/url.ts';
 
 const resolveCache = new Map<string, ResolveFnOutput>();
 
@@ -19,7 +19,10 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     }
 
     const { parentURL, conditions } = context;
-    const parentDirectory = parentURL && path.dirname(parentURL);
+
+    // What `--import` names resolves from the working directory, whose URL
+    // ends with `/`, rather than from its parent
+    const parentDirectory = parentURL && directoryOf(parentURL);
     const cacheKey = `${specifier}|${parentDirectory}|${conditions.join(',')}`;
 
     // Node 24 has no Map.prototype.getOrInsertComputed

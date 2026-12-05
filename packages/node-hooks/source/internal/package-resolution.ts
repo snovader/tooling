@@ -8,44 +8,38 @@
 import { directoryImportError, importNotFoundError } from './errors.ts';
 import { resolveExports, type PackageExports } from './exports.ts';
 import {
+    findWithExtension,
     namesDirectory,
+    requireExtensions,
     resolveImportFile,
     resolveRequireFile
 } from './file-resolution.ts';
 import { isFile } from './files.ts';
-import { packageJsonPath, packageUrl, readPackage } from './packages.ts';
+import {
+    packageJsonPath,
+    packageUrl,
+    readPackage,
+    type PackageTarget
+} from './packages.ts';
+import { isRequire, type Importer } from './resolve-context.ts';
 import { joinPath, pathToFileUrl, resolvePath } from './url.ts';
 
 /** A bare specifier whose package's directory a hook has found */
-export interface PackageSubpathRequest {
+export interface PackageSubpathRequest extends PackageTarget {
     /** The bare specifier, whose trailing slash names a directory */
     specifier: string;
-    /** The package's directory, a path with forward slashes */
-    directory: string;
-    /** The specifier's subpath, `''` for the package's root, without `./` */
-    subpath: string;
     /** The conditions of the resolution, which have `require` for a require() */
     conditions: string[];
-    /**
-     * The path that errors name: the importing file's, or for an entry point
-     * the working directory's
-     */
-    importerPath: string;
-    /** The importing module's URL, which an entry point doesn't have */
-    parentURL: string | undefined;
+    importer: Importer;
 }
 
-// What an import of a package without `exports` tries after its `main`
+// What an import of a package without `exports` tries on its `main`: the
+// file, with an extension, and the directory's index file
 const legacyMainSuffixes = [
     '',
-    '.js',
-    '.json',
-    '.node',
-    '/index.js',
-    '/index.json',
-    '/index.node'
+    ...requireExtensions,
+    ...requireExtensions.map(extension => `/index${extension}`)
 ];
-const indexFiles = ['index.js', 'index.json', 'index.node'];
 const repeatedSlashPattern = /\/{2,}/g;
 
 /**
@@ -57,17 +51,17 @@ const repeatedSlashPattern = /\/{2,}/g;
 export function resolvePackageSubpath(request: PackageSubpathRequest): string {
     const { directory, conditions } = request;
     const pkg = readPackage(directory);
-    const isRequire = conditions.includes('require');
+    const requires = isRequire(conditions);
 
     if (pkg?.exports != null) {
         // Node's errors name the importer of an import, and not of a require()
         return resolveThroughExports(pkg.exports, request, {
-            namesImporter: !isRequire,
-            rejectsDirectory: !isRequire
+            namesImporter: !requires,
+            rejectsDirectory: !requires
         });
     }
 
-    return isRequire
+    return requires
         ? resolveRequire(request)
         : resolveLegacyImport(request, pkg?.main);
 }
@@ -85,7 +79,7 @@ export function resolvePackageAsImport(request: PackageSubpathRequest): string {
     if (pkg?.exports != null) {
         return resolveThroughExports(pkg.exports, request, {
             namesImporter: true,
-            rejectsDirectory: !request.conditions.includes('require')
+            rejectsDirectory: !isRequire(request.conditions)
         });
     }
 
@@ -104,8 +98,7 @@ function resolveThroughExports(
     request: PackageSubpathRequest,
     { namesImporter, rejectsDirectory }: ExportsResolution
 ): string {
-    const { specifier, directory, subpath, conditions, importerPath } = request;
-    const { parentURL } = request;
+    const { specifier, directory, subpath, conditions, importer } = request;
 
     // `pkg/` names the package's directory, which `exports` can't export
     const exportsSubpath = subpath
@@ -117,15 +110,12 @@ function resolveThroughExports(
     const target = resolveExports(exports, exportsSubpath, {
         conditions,
         packageJsonPath: packageJsonPath(directory),
-        importer:
-            parentURL && namesImporter
-                ? { path: importerPath, url: parentURL }
-                : undefined
+        importer: namesImporter ? importer : undefined
     });
     const url = packageUrl(directory, target);
 
     if (rejectsDirectory && url.endsWith('/')) {
-        throw directoryImportError(url, importerPath);
+        throw directoryImportError(url, importer.path);
     }
 
     return url;
@@ -139,17 +129,20 @@ function resolveLegacyImport(
     request: PackageSubpathRequest,
     main: string | undefined
 ): string {
-    const { specifier, directory, subpath, importerPath } = request;
+    const { specifier, directory, subpath, importer } = request;
 
     if (!subpath && !specifier.endsWith('/')) {
-        return resolveLegacyMain(directory, main, importerPath);
+        return resolveLegacyMain(directory, main, importer.path);
     }
 
     // A subpath that starts with `/` stays in the package, and loses the
     // empty segment, which Node's realpath removes
     const relativePath = `./${subpath}`.replaceAll(repeatedSlashPattern, '/');
 
-    return resolveImportFile(packageUrl(directory, relativePath), importerPath);
+    return resolveImportFile(
+        packageUrl(directory, relativePath),
+        importer.path
+    );
 }
 
 /**
@@ -176,11 +169,9 @@ function resolveLegacyMain(
         }
     }
 
-    for (const indexFile of indexFiles) {
-        const indexPath = joinPath(directory, indexFile);
-        if (isFile(indexPath)) {
-            return pathToFileUrl(indexPath);
-        }
+    const indexPath = findWithExtension(joinPath(directory, 'index'));
+    if (indexPath) {
+        return pathToFileUrl(indexPath);
     }
 
     throw importNotFoundError(
@@ -205,12 +196,12 @@ function mainWithSuffix(main: string, suffix: string): string {
  * `main` or index file. The package's root is a directory.
  */
 function resolveRequire(request: PackageSubpathRequest): string {
-    const { specifier, directory, subpath, importerPath } = request;
+    const { specifier, directory, subpath, importer } = request;
 
     return resolveRequireFile({
         basePath: subpath ? resolvePath(directory, subpath) : directory,
         specifier,
         namesDirectory: namesDirectory(subpath),
-        importerPath
+        importerPath: importer.path
     });
 }

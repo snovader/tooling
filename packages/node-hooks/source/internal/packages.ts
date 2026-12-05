@@ -6,11 +6,11 @@ import {
 } from 'node:module';
 import type { PackageExports, PackageImports } from './exports.ts';
 import {
+    directoryOf,
     extnameFromUrl,
     fileUrlToPath,
     findUp,
     joinPath,
-    parentDirectory,
     pathToFileUrl
 } from './url.ts';
 
@@ -27,6 +27,14 @@ export interface PackageData {
 export interface PackageRequest {
     name: string;
     /** `''` for the package's root */
+    subpath: string;
+}
+
+/** The package that a bare specifier names, found by a hook, and its subpath */
+export interface PackageTarget {
+    /** The package's directory, a path with forward slashes */
+    directory: string;
+    /** `''` for the package's root, without the leading `./` */
     subpath: string;
 }
 
@@ -84,14 +92,12 @@ export function packageJsonPath(directory: string): string {
 }
 
 /**
- * Finds the nearest package.json above a file without leaving the file's
- * `node_modules` directory.
+ * Finds the nearest package.json above a file, or in a directory whose URL
+ * ends with `/` and above it, as Node finds `./package.json` relative to the
+ * URL, without leaving the `node_modules` directory
  */
 export function readPackageScope(urlString: string): PackageData | undefined {
-    const directory = parentDirectory(fileUrlToPath(urlString));
-    if (directory == null) {
-        return undefined;
-    }
+    const directory = directoryOf(fileUrlToPath(urlString));
 
     return findUp(directory, readScopeDirectory) ?? undefined;
 }
