@@ -369,6 +369,15 @@ above its imports, runs on either side of the TypeScript hook:
   `require()` and imports. There, `require.resolve()` resolves as if the cache,
   PnP, and package-map hooks weren't registered. Node 24.15 and 25.8 run them
   ([nodejs/node#62028](https://github.com/nodejs/node/pull/62028)).
+- Before Node 24.18 and 26.2, the PnP load hook can make a `require()` of JSON
+  fail. This happens in a CommonJS module that an import loaded, for a JSON file
+  that an earlier `require()` loaded. Node throws `ERR_INTERNAL_ASSERTION`,
+  "failed to load module ... using require() due to missed cache". Any load hook
+  that returns the source of CommonJS does this, not only the PnP hook. Load the
+  module with `require()` rather than an import, or use a later Node. Node 24.18
+  and 26.2 fixed it
+  ([nodejs/node#62920](https://github.com/nodejs/node/pull/62920)). It fails on
+  Node 24.12.0, 24.14.1, and 24.15.0, and works on 24.22.3 and 26.13.0.
 - When an ES module imports CommonJS TypeScript, Node 26 and 27 strip the hook's
   output again with amaro, which detaches a buffer for a large file. This
   applies to `.cts` files, and to `.ts` files in a `commonjs` package.

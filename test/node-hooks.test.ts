@@ -1096,6 +1096,40 @@ console.log(JSON.stringify(names.map(name => require.resolve(\`@snovader/node-ho
     );
 });
 
+// Before Node 24.18 and 26.2, a CommonJS module whose source a load hook
+// returned, and that an import loaded, requires through an ES module cache,
+// which misses JSON that require() loaded before
+const missesRequiredJson = /^v(24\.1[2-7]|26\.[01])\./.test(process.version);
+
+test('PnP load hook fails a require() of JSON that require() loaded before in imported CommonJS, on Node 24.12 to 24.17, 26.0, and 26.1', () => {
+    // Only the load hook takes part, which needs no Yarn runtime
+    writeFiles(consumer, {
+        'required-json/register.mjs': `import { registerHooks } from 'node:module';
+import { load } from '@snovader/node-hooks/pnp';
+
+registerHooks({ load });
+`,
+        'required-json/data.json': '"data"\n',
+        'required-json/reader.cjs': "module.exports = require('./data.json');\n",
+        'required-json/entry.mjs': `import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const required = require('./data.json');
+try {
+    const { default: imported } = await import('./reader.cjs');
+    console.log(JSON.stringify([required, imported]));
+} catch (error) {
+    console.log(JSON.stringify([required, error.code]));
+}
+`
+    });
+
+    assert.deepEqual(
+        nodeJson(['--import', './required-json/register.mjs', 'required-json/entry.mjs']),
+        ['data', missesRequiredJson ? 'ERR_INTERNAL_ASSERTION' : 'data']
+    );
+});
+
 // Node 26.4 and 24.20 have `--experimental-package-map`. Node 24 finds no
 // package for a file in a package whose `url` ends with a slash, as Yarn's
 // root package's `..` does.
