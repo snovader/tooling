@@ -1715,6 +1715,10 @@ writeFiles(mapProject, {
     'scope/app/setup.js': "globalThis.loaded = [...(globalThis.loaded ?? []), 'app'];\n",
     'scope/app/register-pnp.mjs': scopeHooks.pnp,
     'scope/app/register-package-map.mjs': scopeHooks['package-map'],
+    'scope/app/register-cache.mjs':
+        "import { registerHooks } from 'node:module';\nimport { resolve } from '@snovader/node-hooks/cache';\n\nregisterHooks({ resolve });\n",
+    // A module of the parent directory, whose `#setup` is the parent's
+    'scope/main.js': "import '#setup';\n\nconsole.log(JSON.stringify(globalThis.loaded));\n",
     // A subpath import's `?` is part of its key, which a pattern substitutes
     'scope/app/main.js': `console.log(JSON.stringify({ loaded: globalThis.loaded, util: import.meta.resolve('#util?v=1') }));\n`,
     'packages/announce/package.json': { name: 'announce', type: 'module', exports: './index.js' },
@@ -1746,6 +1750,14 @@ test("package-map hook resolves a package that --import names in the working dir
         );
         assert.deepEqual(hooked, native);
     }
+});
+
+test('cache hook keeps apart what --import resolves from the working directory and a module of its parent directory resolves', () => {
+    const args = ['--import', '#setup', '../main.js'];
+    const cached = nodeJson(['--import', './register-cache.mjs', ...args], { cwd: scopeApp });
+
+    assert.deepEqual(cached, ['app', 'parent']);
+    assert.deepEqual(cached, nodeJson(args, { cwd: scopeApp }));
 });
 
 test(

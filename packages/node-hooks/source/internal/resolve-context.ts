@@ -1,13 +1,12 @@
 // What a resolve hook's context tells a resolution: the module that imports
 // the specifier, and whether a `require()` resolves it.
 
-import path from 'node:path/posix';
 import {
+    directoryOf,
     fileUrlToPath,
     isFileUrl,
     joinPath,
     pathToFileUrl,
-    trimTrailingSlash,
     workingDirectory
 } from './url.ts';
 
@@ -59,10 +58,8 @@ export function importerBaseUrl(importer: Importer): string {
  * itself, as the working directory is for an entry point, and for what
  * `--import` names
  */
-export function importerDirectory({ path: importerPath }: Importer): string {
-    return importerPath[importerPath.length - 1] === '/'
-        ? trimTrailingSlash(importerPath)
-        : path.dirname(importerPath);
+export function importerDirectory(importer: Importer): string {
+    return directoryOf(importer.path);
 }
 
 /** Whether a resolution is for a `require()`, whose conditions have it */

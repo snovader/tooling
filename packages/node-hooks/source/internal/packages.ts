@@ -6,12 +6,12 @@ import {
 } from 'node:module';
 import type { PackageExports, PackageImports } from './exports.ts';
 import {
+    directoryOf,
     extnameFromUrl,
     fileUrlToPath,
     findUp,
     joinPath,
-    pathToFileUrl,
-    urlDirectory
+    pathToFileUrl
 } from './url.ts';
 
 export interface PackageData {
@@ -97,10 +97,7 @@ export function packageJsonPath(directory: string): string {
  * URL, without leaving the `node_modules` directory
  */
 export function readPackageScope(urlString: string): PackageData | undefined {
-    const directory = urlDirectory(fileUrlToPath(urlString));
-    if (directory == null) {
-        return undefined;
-    }
+    const directory = directoryOf(fileUrlToPath(urlString));
 
     return findUp(directory, readScopeDirectory) ?? undefined;
 }

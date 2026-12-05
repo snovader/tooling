@@ -83,15 +83,15 @@ export function parentDirectory(filePath: string): string | undefined {
 }
 
 /**
- * The directory that a path from `fileUrlToPath` resolves relative paths
- * from, as its URL does: the path itself where it ends with `/`, as the
- * working directory's URL does, and otherwise its parent, which is undefined
- * at the root
+ * The directory that a URL, or a path from `fileUrlToPath`, resolves relative
+ * references from: itself where it ends with `/`, as the working directory's
+ * URL does, without the slash, and otherwise its parent, as `path.dirname`
+ * gives it. A Windows root keeps its slash.
  */
-export function urlDirectory(filePath: string): string | undefined {
-    return filePath[filePath.length - 1] === '/'
-        ? trimTrailingSlash(filePath)
-        : parentDirectory(filePath);
+export function directoryOf(urlOrPath: string): string {
+    return urlOrPath[urlOrPath.length - 1] === '/'
+        ? trimTrailingSlash(urlOrPath)
+        : path.dirname(urlOrPath);
 }
 
 /**
