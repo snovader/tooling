@@ -177,22 +177,27 @@ back. On a class field, the modifier keeps the field from being reassigned, as
 `typescript/prefer-readonly` asks. An exported constant is shared by the modules
 that import it, so a readonly type keeps them from changing it.
 
-| Allowed                                      | Example                                                             |
-| -------------------------------------------- | ------------------------------------------------------------------- |
-| A class field, private, static, or declared  | `readonly #items = new Map<string, number>();`                      |
-| A constructor parameter property             | `constructor(private readonly label: string) {}`                    |
-| The annotation of an exported constant       | `export const FLAGS: readonly string[] = ['a'];`                    |
-| The type that an exported constant satisfies | `export const SIZES = [1, 2] as const satisfies readonly number[];` |
-| `as const`                                   | `const NAMES = ['a', 'b'] as const;`                                |
-| A readonly type taken by reference           | `values: Parameters<typeof parse>[0]`                               |
-| A mapped type that removes `readonly`        | `{ -readonly [K in keyof T]: T[K] }`                                |
+| Allowed                                           | Example                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------- |
+| A class field, private, static, or declared       | `readonly #items = new Map<string, number>();`                      |
+| A constructor parameter property                  | `constructor(private readonly label: string) {}`                    |
+| A class's index signature                         | `readonly [key: string]: number;`                                   |
+| A member whose type is `unique symbol`            | `readonly tag: unique symbol;`                                      |
+| The annotation of an exported constant            | `export const FLAGS: readonly string[] = ['a'];`                    |
+| The type that an exported constant satisfies      | `export const SIZES = [1, 2] as const satisfies readonly number[];` |
+| The type that an exported constant is asserted as | `export const CAST = ['a'] as readonly string[];`                   |
+| `as const`                                        | `const NAMES = ['a', 'b'] as const;`                                |
+| A readonly type taken by reference                | `values: Parameters<typeof parse>[0]`                               |
+| A mapped type that removes `readonly`             | `{ -readonly [K in keyof T]: T[K] }`                                |
 
 The rule reports:
 
-- `readonly` on a member of an interface or a type literal, and on an index
+- `readonly` on a member of an interface or a type literal, and on its index
   signature;
 - `readonly T[]` and readonly tuples;
-- `Readonly<T>`, `ReadonlyArray<T>`, `ReadonlyMap<K, V>`, and `ReadonlySet<T>`;
+- `Readonly<T>`, `ReadonlyArray<T>`, `ReadonlyMap<K, V>`, and `ReadonlySet<T>`,
+  in heritage clauses too, as in
+  `interface Names extends ReadonlyArray<string>`;
 - `readonly` and `+readonly` in a mapped type, which adds the modifier to
   members, and makes an array readonly.
 
@@ -203,10 +208,12 @@ for its type, not for the modifier.
 
 An exported constant is one declared by `export const`, or a `const` at the
 module's top level that `export { NAME }` or `export default NAME` names. Only
-its own type is allowed: its annotation, or the type that its value satisfies.
-The rule still reports a readonly type in a function in its value, and in the
-parameters and return type of a function type in its annotation. An exported
-`let` is reported.
+its own type is allowed: its annotation, or the type that its whole value
+satisfies, or is asserted as with `as`. A readonly type in an assertion inside
+the value, as in `{ list: ['a'] as readonly string[] }`, is reported. The rule
+still reports a readonly type in a function in its value, and in the parameters
+and return type of a function type in its annotation. An exported `let` is
+reported.
 
 ### Fixes
 
@@ -220,7 +227,15 @@ So for readonly types, the rule offers a suggestion, which editors show, and
 which `oxlint --fix-suggestions` applies. It replaces `readonly T[]` with `T[]`,
 `Readonly<T>` with `T`, `ReadonlyArray<T>` with the array type that
 `typescript/array-type` asks for, and `ReadonlyMap` and `ReadonlySet` with `Map`
-and `Set`. It removes `readonly` and `+readonly` from a mapped type.
+and `Set`. It removes `readonly` and `+readonly` from a mapped type. A readonly
+type in a heritage clause has no suggestion: an interface that extends it, or a
+class that implements it, has its members, which the mutable type's don't
+replace.
+
+Two members keep `readonly`, and the rule doesn't report them. TypeScript
+requires it on a member whose type is `unique symbol`. A class's index signature
+is one of its fields, where the modifier keeps an instance's keys from being
+assigned.
 
 To clean a project that takes the rule:
 

@@ -772,6 +772,18 @@ tester.run('no-readonly-types', plugin.default.rules['no-readonly-types'], {
         {
             name: 'a member named readonly',
             code: 'interface Options {\n    readonly?: boolean;\n}'
+        },
+        {
+            name: 'a member of type unique symbol, which TypeScript requires to be readonly',
+            code: 'interface Brand {\n    readonly tag: unique symbol;\n}'
+        },
+        {
+            name: "a class's index signature, which is one of its fields",
+            code: 'class Bag {\n    readonly [key: string]: number;\n}'
+        },
+        {
+            name: 'the type that an exported constant is asserted as',
+            code: "export const CAST = ['a'] as readonly string[];\nexport const BRACKETED = <readonly string[]>['a'];"
         }
     ],
     invalid: [
@@ -904,6 +916,48 @@ tester.run('no-readonly-types', plugin.default.rules['no-readonly-types'], {
             name: 'the type that a constant that is not exported satisfies',
             code: 'const SIZES = [1, 2] as const satisfies readonly number[];',
             errors: [readonlyType('const SIZES = [1, 2] as const satisfies number[];')]
+        },
+        {
+            name: 'the type that a constant that is not exported is asserted as',
+            code: "const CAST = ['a'] as readonly string[];",
+            errors: [readonlyType("const CAST = ['a'] as string[];")]
+        },
+        {
+            name: 'an assertion that is not the whole value of an exported constant',
+            code: "export const NAMES = { list: ['a'] as readonly string[] };",
+            errors: [readonlyType("export const NAMES = { list: ['a'] as string[] };")]
+        },
+        {
+            name: 'heritage clauses, without a suggestion',
+            code: 'interface Names extends ReadonlyArray<string> {}\nabstract class Keys implements ReadonlySet<string> {}',
+            errors: [
+                { messageId: 'type', suggestions: null },
+                { messageId: 'type', suggestions: null }
+            ]
+        },
+        {
+            name: 'Readonly of a conditional type as the checked type of another, which keeps parentheses',
+            code: 'type Check<T> = Readonly<T extends string ? { a: 1 } : { b: 2 }> extends { a: 1 } ? 1 : 2;',
+            errors: [
+                readonlyType(
+                    'type Check<T> = (T extends string ? { a: 1 } : { b: 2 }) extends { a: 1 } ? 1 : 2;'
+                )
+            ]
+        },
+        {
+            name: 'Readonly of a function type as the type that a conditional type extends, which keeps parentheses',
+            code: 'type Callable<T> = T extends Readonly<() => void> ? 1 : 2;',
+            errors: [readonlyType('type Callable<T> = T extends (() => void) ? 1 : 2;')]
+        },
+        {
+            name: 'Readonly of a function type in a branch of a conditional type',
+            code: 'type Handler<T> = T extends string ? Readonly<() => void> : never;',
+            errors: [readonlyType('type Handler<T> = T extends string ? () => void : never;')]
+        },
+        {
+            name: 'Readonly of a union as an optional element of a tuple, which keeps parentheses',
+            code: 'type Pair = [Readonly<string | number>?];',
+            errors: [readonlyType('type Pair = [(string | number)?];')]
         },
         {
             name: 'a mapped type that adds readonly',

@@ -27,10 +27,10 @@ type TSMappedType = NodeOf<'TSMappedType'>;
 type TSType = TSTypeOperator['typeAnnotation'];
 type VariableDeclarator = NodeOf<'VariableDeclarator'>;
 type Node = NonNullable<TSTypeReference['parent']>;
-type ModifiedNode =
-    | NodeOf<'TSPropertySignature'>
-    | NodeOf<'TSIndexSignature'>
-    | TSMappedType;
+type TSPropertySignature = NodeOf<'TSPropertySignature'>;
+type TSIndexSignature = NodeOf<'TSIndexSignature'>;
+type ModifiedNode = TSPropertySignature | TSIndexSignature | TSMappedType;
+type HeritageNode = NodeOf<'TSInterfaceHeritage'> | NodeOf<'TSClassImplements'>;
 
 // Natural order, ignoring case: `SIZEOF_8` before `SIZEOF_16`
 const COLLATOR = new Intl.Collator('en', {
@@ -177,8 +177,18 @@ const TIGHT_TYPES = new Set([
     'TSArrayType',
     'TSIndexedAccessType',
     'TSIntersectionType',
+    'TSOptionalType',
+    'TSRestType',
     'TSTypeOperator',
     'TSUnionType'
+]);
+
+// Types that extend to the end of a conditional type, so that they need
+// parentheses as its checked type or the type that it extends
+const OPEN_TYPES = new Set([
+    'TSConditionalType',
+    'TSConstructorType',
+    'TSFunctionType'
 ]);
 
 // The mutable types of the readonly types that `ReadonlyMap` and `ReadonlySet`
@@ -246,9 +256,24 @@ function isExportedConstant(
 }
 
 /**
+ * The type that a constant's value is asserted as or satisfies, where the
+ * assertion is the whole value
+ */
+function assertedType(init: VariableDeclarator['init']): TSType | undefined {
+    switch (init?.type) {
+        case 'TSAsExpression':
+        case 'TSSatisfiesExpression':
+        case 'TSTypeAssertion':
+            return init.typeAnnotation;
+        default:
+            return undefined;
+    }
+}
+
+/**
  * Whether a node is in an exported constant's own type: its annotation, or the
- * type that its value satisfies, outside the parameters and returns of a
- * function type there
+ * type that its whole value satisfies or is asserted as, outside the parameters
+ * and returns of a function type there
  */
 function isInExportedConstantType(node: Node, exported: Set<string>): boolean {
     for (
@@ -261,10 +286,10 @@ function isInExportedConstantType(node: Node, exported: Set<string>): boolean {
         }
         if (ancestor.type === 'VariableDeclarator') {
             const { id, init } = ancestor;
+            const asserted = assertedType(init);
             const declared =
                 isWithin(node, id) ||
-                (init?.type === 'TSSatisfiesExpression' &&
-                    isWithin(node, init.typeAnnotation));
+                (asserted != null && isWithin(node, asserted));
 
             return declared && isExportedConstant(ancestor, exported);
         }
@@ -299,8 +324,33 @@ function removeModifier(context: Context, node: ModifiedNode): Fix {
     return fixer => fixer.removeRange([start, end]);
 }
 
+function isUniqueSymbol(node: TSPropertySignature): boolean {
+    const type = node.typeAnnotation?.typeAnnotation;
+
+    return type?.type === 'TSTypeOperator' && type.operator === 'unique';
+}
+
 function isPrimary(type: TSType): boolean {
     return type.type.endsWith('Keyword') || PRIMARY_TYPES.has(type.type);
+}
+
+/** Whether a type needs parentheses where it replaces a reference */
+function needsParentheses(node: TSTypeReference, type: TSType): boolean {
+    if (isPrimary(type)) {
+        return false;
+    }
+
+    const { parent } = node;
+    if (TIGHT_TYPES.has(parent.type)) {
+        return true;
+    }
+    if (parent.type !== 'TSConditionalType') {
+        return false;
+    }
+
+    const bounded = parent.checkType === node || parent.extendsType === node;
+
+    return bounded && OPEN_TYPES.has(type.type);
 }
 
 /** Whether `typescript/array-type` writes an array of a type as `T[]` */
@@ -342,9 +392,7 @@ function mutableReference(
     }
 
     // `Readonly<…>`
-    return isPrimary(type) || !TIGHT_TYPES.has(node.parent.type)
-        ? text
-        : `(${text})`;
+    return needsParentheses(node, type) ? `(${text})` : text;
 }
 
 const READONLY_NAMES = new Set([
@@ -389,6 +437,18 @@ const noReadonlyTypes: Rule = {
             });
         }
 
+        // A readonly type in a heritage clause asks for its own members,
+        // which the mutable type's don't replace, so there's no suggestion
+        function reportHeritage(node: HeritageNode): void {
+            const { expression } = node;
+            if (
+                expression.type === 'Identifier' &&
+                READONLY_NAMES.has(expression.name)
+            ) {
+                reportType(node, null);
+            }
+        }
+
         // Removing a readonly type can fail the check of a readonly value
         // that's passed where it stood, so the rule only suggests it
         function reportType(node: Node, suggestion: Suggestion | null): void {
@@ -403,8 +463,20 @@ const noReadonlyTypes: Rule = {
             Program(program): void {
                 exported = exportedNames(program);
             },
-            TSPropertySignature: reportMember,
-            TSIndexSignature: reportMember,
+            TSPropertySignature(node): void {
+                // TypeScript requires `readonly` on a `unique symbol` member
+                if (!isUniqueSymbol(node)) {
+                    reportMember(node);
+                }
+            },
+            TSIndexSignature(node): void {
+                // A class's index signature is one of its fields
+                if (node.parent.type !== 'ClassBody') {
+                    reportMember(node);
+                }
+            },
+            TSInterfaceHeritage: reportHeritage,
+            TSClassImplements: reportHeritage,
             TSMappedType(node): void {
                 // `-readonly` removes the modifier
                 if (
