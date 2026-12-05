@@ -10,10 +10,10 @@ import {
 
 /** A package of the map, by the directory that its `url` names */
 interface MappedPackage {
-    readonly id: string;
-    readonly directory: string;
+    id: string;
+    directory: string;
     /** The parsed object, whose own properties map package names to ids */
-    readonly dependencies: Readonly<Record<string, unknown>>;
+    dependencies: Record<string, unknown>;
 }
 
 /**
@@ -23,16 +23,16 @@ interface MappedPackage {
  */
 export interface Importer {
     /** The importing file's path, which errors name */
-    readonly path: string;
+    path: string;
     /** The directory from which its package is looked up */
-    readonly directory: string;
+    directory: string;
 }
 
 /** The package that a bare specifier names, and its subpath */
 export interface PackageTarget {
-    readonly directory: string;
+    directory: string;
     /** `''` for the package's root, without the leading `./` */
-    readonly subpath: string;
+    subpath: string;
 }
 
 /**

@@ -16,6 +16,21 @@ type ImportSpecifier = Extract<
 >;
 type Report = Parameters<Context['report']>[0];
 type Fix = NonNullable<Report['fix']>;
+type Suggestion = NonNullable<Report['suggest']>[number];
+type NodeOf<Type extends keyof Visitor> = Parameters<
+    NonNullable<Visitor[Type]>
+>[0];
+type Program = NodeOf<'Program'>;
+type TSTypeReference = NodeOf<'TSTypeReference'>;
+type TSTypeOperator = NodeOf<'TSTypeOperator'>;
+type TSMappedType = NodeOf<'TSMappedType'>;
+type TSType = TSTypeOperator['typeAnnotation'];
+type VariableDeclarator = NodeOf<'VariableDeclarator'>;
+type Node = NonNullable<TSTypeReference['parent']>;
+type ModifiedNode =
+    | NodeOf<'TSPropertySignature'>
+    | NodeOf<'TSIndexSignature'>
+    | TSMappedType;
 
 // Natural order, ignoring case: `SIZEOF_8` before `SIZEOF_16`
 const COLLATOR = new Intl.Collator('en', {
@@ -54,8 +69,8 @@ function isImportSpecifier(
 }
 
 interface SortEntry {
-    readonly specifier: ImportSpecifier;
-    readonly group: number;
+    specifier: ImportSpecifier;
+    group: number;
 }
 
 function compareEntries(left: SortEntry, right: SortEntry): number {
@@ -68,7 +83,7 @@ function compareEntries(left: SortEntry, right: SortEntry): number {
 /** The names of an import in the order that the rule expects */
 function sortedSpecifiers(
     declaration: ImportDeclaration
-): readonly [ImportSpecifier[], ImportSpecifier[]] {
+): [ImportSpecifier[], ImportSpecifier[]] {
     const specifiers = declaration.specifiers.filter(isImportSpecifier);
     const entries = specifiers.map(specifier => ({
         specifier,
@@ -82,8 +97,8 @@ function sortedSpecifiers(
 /** Writes the text of each name where the sorted order puts it */
 function moveSpecifiers(
     context: Context,
-    specifiers: readonly ImportSpecifier[],
-    sorted: readonly ImportSpecifier[]
+    specifiers: ImportSpecifier[],
+    sorted: ImportSpecifier[]
 ): Fix {
     return fixer =>
         specifiers.map((specifier, i) =>
@@ -130,14 +145,339 @@ const sortNamedImports: Rule = {
     }
 };
 
+// Types where a parameter's or a return's type is written, which an exported
+// constant's annotation can hold too
+const FUNCTION_TYPES = new Set([
+    'TSFunctionType',
+    'TSConstructorType',
+    'TSMethodSignature',
+    'TSCallSignatureDeclaration',
+    'TSConstructSignatureDeclaration'
+]);
+
+// Types that bind no looser than an array type, so that they need no
+// parentheses where `Readonly<…>` stood, besides keywords
+const PRIMARY_TYPES = new Set([
+    'TSArrayType',
+    'TSImportType',
+    'TSIndexedAccessType',
+    'TSLiteralType',
+    'TSMappedType',
+    'TSTemplateLiteralType',
+    'TSThisType',
+    'TSTupleType',
+    'TSTypeLiteral',
+    'TSTypeQuery',
+    'TSTypeReference'
+]);
+
+// Types that bind tighter than a union or a function type, which needs
+// parentheses in them
+const TIGHT_TYPES = new Set([
+    'TSArrayType',
+    'TSIndexedAccessType',
+    'TSIntersectionType',
+    'TSTypeOperator',
+    'TSUnionType'
+]);
+
+// The mutable types of the readonly types that `ReadonlyMap` and `ReadonlySet`
+// name
+const MUTABLE_NAMES = new Map([
+    ['ReadonlyMap', 'Map'],
+    ['ReadonlySet', 'Set']
+]);
+
+function isWithin(inner: Node, outer: Node): boolean {
+    return inner.start >= outer.start && inner.end <= outer.end;
+}
+
+/**
+ * The names that a module exports by `export { … }` or `export default`, which
+ * name a constant that it declares elsewhere
+ */
+function exportedNames(program: Program): Set<string> {
+    const names = new Set<string>();
+    for (const statement of program.body) {
+        if (
+            statement.type === 'ExportNamedDeclaration' &&
+            statement.source == null
+        ) {
+            for (const specifier of statement.specifiers) {
+                if (specifier.local.type === 'Identifier') {
+                    names.add(specifier.local.name);
+                }
+            }
+        } else if (
+            statement.type === 'ExportDefaultDeclaration' &&
+            statement.declaration.type === 'Identifier'
+        ) {
+            names.add(statement.declaration.name);
+        }
+    }
+
+    return names;
+}
+
+/**
+ * Whether a declarator declares an exported constant: by `export const`, or at
+ * the module's top level by a `const` whose name the module exports
+ */
+function isExportedConstant(
+    declarator: VariableDeclarator,
+    exported: Set<string>
+): boolean {
+    const declaration = declarator.parent;
+    if (declaration.type !== 'VariableDeclaration') {
+        return false;
+    }
+    if (declaration.kind !== 'const') {
+        return false;
+    }
+    if (declaration.parent.type === 'ExportNamedDeclaration') {
+        return true;
+    }
+
+    return (
+        declaration.parent.type === 'Program' &&
+        declarator.id.type === 'Identifier' &&
+        exported.has(declarator.id.name)
+    );
+}
+
+/**
+ * Whether a node is in an exported constant's own type: its annotation, or the
+ * type that its value satisfies, outside the parameters and returns of a
+ * function type there
+ */
+function isInExportedConstantType(node: Node, exported: Set<string>): boolean {
+    for (
+        let ancestor = node.parent;
+        ancestor != null;
+        ancestor = ancestor.parent
+    ) {
+        if (FUNCTION_TYPES.has(ancestor.type)) {
+            return false;
+        }
+        if (ancestor.type === 'VariableDeclarator') {
+            const { id, init } = ancestor;
+            const declared =
+                isWithin(node, id) ||
+                (init?.type === 'TSSatisfiesExpression' &&
+                    isWithin(node, init.typeAnnotation));
+
+            return declared && isExportedConstant(ancestor, exported);
+        }
+    }
+
+    return false;
+}
+
+/**
+ * Removes a member's `readonly` modifier, or a mapped type's `+readonly`, with
+ * the space after it
+ */
+function removeModifier(context: Context, node: ModifiedNode): Fix {
+    const { sourceCode } = context;
+    const modifier = sourceCode.getFirstToken(node, {
+        filter: token => token.value === 'readonly'
+    });
+    // Each of these nodes starts with its modifiers, so its first `readonly`
+    // is the modifier, even of a member named `readonly`
+    if (modifier == null) {
+        throw new Error('A readonly member has no readonly token');
+    }
+
+    const sign =
+        node.type === 'TSMappedType' && node.readonly === '+'
+            ? sourceCode.getTokenBefore(modifier)
+            : null;
+    const next = sourceCode.getTokenAfter(modifier, { includeComments: true });
+    const start = (sign ?? modifier).range[0];
+    const end = next?.range[0] ?? modifier.range[1];
+
+    return fixer => fixer.removeRange([start, end]);
+}
+
+function isPrimary(type: TSType): boolean {
+    return type.type.endsWith('Keyword') || PRIMARY_TYPES.has(type.type);
+}
+
+/** Whether `typescript/array-type` writes an array of a type as `T[]` */
+function isSimple(type: TSType): boolean {
+    if (type.type === 'TSArrayType') {
+        return isSimple(type.elementType);
+    }
+    if (type.type === 'TSTypeReference') {
+        return type.typeArguments == null;
+    }
+
+    return type.type.endsWith('Keyword') || type.type === 'TSThisType';
+}
+
+/** The mutable type that replaces a `Readonly…` reference, if it has one */
+function mutableReference(
+    context: Context,
+    node: TSTypeReference,
+    name: string
+): string | undefined {
+    const params = node.typeArguments?.params ?? [];
+    const mutableName = MUTABLE_NAMES.get(name);
+    if (mutableName != null) {
+        const typeArguments = node.typeArguments;
+
+        return (
+            mutableName +
+            (typeArguments ? context.sourceCode.getText(typeArguments) : '')
+        );
+    }
+    if (params.length !== 1) {
+        return undefined;
+    }
+
+    const [type] = params;
+    const text = context.sourceCode.getText(type);
+    if (name === 'ReadonlyArray') {
+        return isSimple(type) ? `${text}[]` : `Array<${text}>`;
+    }
+
+    // `Readonly<…>`
+    return isPrimary(type) || !TIGHT_TYPES.has(node.parent.type)
+        ? text
+        : `(${text})`;
+}
+
+const READONLY_NAMES = new Set([
+    'Readonly',
+    'ReadonlyArray',
+    'ReadonlyMap',
+    'ReadonlySet'
+]);
+
+const noReadonlyTypes: Rule = {
+    meta: {
+        type: 'suggestion',
+        fixable: 'code',
+        hasSuggestions: true,
+        docs: {
+            description:
+                'Allows `readonly` only on class fields and in the types of exported constants'
+        },
+        messages: {
+            member: 'Write `readonly` on class fields and exported constants: on a member of a type, TypeScript ignores it when a value is assigned',
+            mapped: 'Write `readonly` on class fields and exported constants: a mapped type adds it to members, where TypeScript ignores it, and to arrays, where it spreads',
+            type: 'Write readonly types on exported constants: elsewhere, they spread to every function that the value is passed to',
+            remove: 'Remove `readonly`',
+            replace: 'Replace with `{{replacement}}`'
+        }
+    },
+    create(context) {
+        let exported = new Set<string>();
+
+        function isAllowed(node: Node): boolean {
+            return isInExportedConstantType(node, exported);
+        }
+
+        function reportMember(node: ModifiedNode): void {
+            if (node.readonly !== true || isAllowed(node)) {
+                return;
+            }
+            context.report({
+                node,
+                messageId: 'member',
+                fix: removeModifier(context, node)
+            });
+        }
+
+        // Removing a readonly type can fail the check of a readonly value
+        // that's passed where it stood, so the rule only suggests it
+        function reportType(node: Node, suggestion: Suggestion | null): void {
+            context.report({
+                node,
+                messageId: 'type',
+                suggest: suggestion ? [suggestion] : null
+            });
+        }
+
+        return {
+            Program(program): void {
+                exported = exportedNames(program);
+            },
+            TSPropertySignature: reportMember,
+            TSIndexSignature: reportMember,
+            TSMappedType(node): void {
+                // `-readonly` removes the modifier
+                if (
+                    node.readonly == null ||
+                    node.readonly === '-' ||
+                    isAllowed(node)
+                ) {
+                    return;
+                }
+                context.report({
+                    node,
+                    messageId: 'mapped',
+                    suggest: [
+                        {
+                            messageId: 'remove',
+                            fix: removeModifier(context, node)
+                        }
+                    ]
+                });
+            },
+            TSTypeOperator(node): void {
+                if (node.operator !== 'readonly' || isAllowed(node)) {
+                    return;
+                }
+                const replacement = context.sourceCode.getText(
+                    node.typeAnnotation
+                );
+                reportType(node, {
+                    messageId: 'replace',
+                    data: { replacement },
+                    fix: fixer => fixer.replaceText(node, replacement)
+                });
+            },
+            TSTypeReference(node): void {
+                const { typeName } = node;
+                if (
+                    typeName.type !== 'Identifier' ||
+                    !READONLY_NAMES.has(typeName.name) ||
+                    isAllowed(node)
+                ) {
+                    return;
+                }
+                const replacement = mutableReference(
+                    context,
+                    node,
+                    typeName.name
+                );
+                reportType(
+                    node,
+                    replacement == null
+                        ? null
+                        : {
+                              messageId: 'replace',
+                              data: { replacement },
+                              fix: fixer => fixer.replaceText(node, replacement)
+                          }
+                );
+            }
+        };
+    }
+};
+
 interface Plugin {
-    readonly meta: { readonly name: string };
-    readonly rules: Readonly<Record<string, Rule>>;
+    meta: { name: string };
+    rules: Record<string, Rule>;
 }
 
 const plugin: Plugin = {
     meta: { name: 'snovader' },
-    rules: { 'sort-named-imports': sortNamedImports }
+    rules: {
+        'no-readonly-types': noReadonlyTypes,
+        'sort-named-imports': sortNamedImports
+    }
 };
 
 export default plugin;

@@ -25,32 +25,32 @@ import {
 } from './consumers.ts';
 
 interface CompilerOptions {
-    readonly allowImportingTsExtensions?: boolean;
-    readonly allowUnreachableCode?: boolean;
-    readonly allowUnusedLabels?: boolean;
-    readonly composite?: boolean;
-    readonly customConditions?: readonly string[];
-    readonly emitDeclarationOnly?: boolean;
-    readonly erasableSyntaxOnly?: boolean;
-    readonly jsx?: string;
-    readonly jsxImportSource?: string;
-    readonly lib?: readonly string[];
-    readonly module?: string;
-    readonly noEmit?: boolean;
-    readonly noFallthroughCasesInSwitch?: boolean;
-    readonly noImplicitOverride?: boolean;
-    readonly noUncheckedSideEffectImports?: boolean;
-    readonly outDir?: string;
-    readonly rewriteRelativeImportExtensions?: boolean;
-    readonly rootDir?: string;
-    readonly strict?: boolean;
-    readonly types?: readonly string[];
+    allowImportingTsExtensions?: boolean;
+    allowUnreachableCode?: boolean;
+    allowUnusedLabels?: boolean;
+    composite?: boolean;
+    customConditions?: string[];
+    emitDeclarationOnly?: boolean;
+    erasableSyntaxOnly?: boolean;
+    jsx?: string;
+    jsxImportSource?: string;
+    lib?: string[];
+    module?: string;
+    noEmit?: boolean;
+    noFallthroughCasesInSwitch?: boolean;
+    noImplicitOverride?: boolean;
+    noUncheckedSideEffectImports?: boolean;
+    outDir?: string;
+    rewriteRelativeImportExtensions?: boolean;
+    rootDir?: string;
+    strict?: boolean;
+    types?: string[];
 }
 
 const TSC = join(ROOT, 'node_modules/typescript/bin/tsc');
 
 /** The presets by the subpaths that the package exports them under */
-const PRESETS: Readonly<Record<string, string>> = {
+const PRESETS: Record<string, string> = {
     base: 'tsconfig.base.json',
     node: 'tsconfig.node.json',
     isomorphic: 'tsconfig.isomorphic.json',
@@ -59,7 +59,7 @@ const PRESETS: Readonly<Record<string, string>> = {
     'cloudflare-workers': 'tsconfig.cloudflare-workers.json',
     'cloudflare-workers/test': 'tsconfig.cloudflare-workers-test.json'
 };
-const SUBPATHS: Readonly<Record<string, string>> = {
+const SUBPATHS: Record<string, string> = {
     ...PRESETS,
     composite: 'tsconfig.composite.json'
 };
@@ -291,7 +291,7 @@ test('composite preset listed after an environment preset builds project referen
         join(monorepo, 'server/index.ts'),
         "import { answer } from '../shared/index.ts';\nexport const doubled: number = answer * 2;\n"
     );
-    const project = (preset: string, references: readonly object[] = []): object => ({
+    const project = (preset: string, references: object[] = []): object => ({
         extends: [`@snovader/tsconfig/${preset}`, '@snovader/tsconfig/composite'],
         compilerOptions: { rootDir: '.', outDir: './dist' },
         include: ['*.ts'],

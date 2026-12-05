@@ -29,16 +29,16 @@ type Content = string | Buffer | object;
 
 /** A case for the PnP resolve hook, which `pathProbe` runs */
 interface PathProbe {
-    readonly windows: boolean;
-    readonly files: Readonly<Record<string, unknown>>;
-    readonly specifier: string;
-    readonly parentURL: string;
+    windows: boolean;
+    files: Record<string, unknown>;
+    specifier: string;
+    parentURL: string;
 }
 
 interface PathCase {
-    readonly name: string;
-    readonly probe: PathProbe;
-    readonly expected: unknown;
+    name: string;
+    probe: PathProbe;
+    expected: unknown;
 }
 
 const packageDirectory = join(ROOT, 'packages/node-hooks');
@@ -55,17 +55,17 @@ installNodeModules(consumer, [tarball]);
 after(() => rmSync(sandbox, { recursive: true, force: true }));
 
 /** Runs Node in the consumer, unless told another directory */
-function node(args: readonly string[], options: Partial<Options> = {}): Result {
+function node(args: string[], options: Partial<Options> = {}): Result {
     return run(process.execPath, args, { cwd: consumer, ...options });
 }
 
 /** Runs Node, which has to succeed, and parses the JSON that it prints */
-function nodeJson(args: readonly string[], options: Partial<Options> = {}): unknown {
+function nodeJson(args: string[], options: Partial<Options> = {}): unknown {
     return JSON.parse(succeed(process.execPath, args, { cwd: consumer, ...options }));
 }
 
 /** Writes files by path, with objects as JSON and buffers as bytes */
-function writeFiles(directory: string, files: Readonly<Record<string, Content>>): void {
+function writeFiles(directory: string, files: Record<string, Content>): void {
     for (const [path, content] of Object.entries(files)) {
         const file = join(directory, path);
         mkdirSync(dirname(file), { recursive: true });
@@ -345,8 +345,8 @@ const throwerLineCount = thrower.split('\n').length;
  * starts with `comment`, and `after` follows it.
  */
 interface NextMapOptions {
-    readonly comment?: string;
-    readonly after?: string;
+    comment?: string;
+    after?: string;
 }
 
 function stackThroughNextMap(
@@ -714,7 +714,7 @@ function probePaths(probeCase: PathProbe): unknown {
 // A relative path such as package.json would read the working directory's
 const workingDirectoryPackage = { 'package.json': { type: 'module' } };
 
-const pathCases: readonly PathCase[] = [
+const pathCases: PathCase[] = [
     {
         name: 'Windows paths: PnP resolve reads package.json up to the drive root, not the working directory',
         probe: {
@@ -1140,7 +1140,7 @@ export function resolutions(specifiers, importMeta) {
  * with and without exports. `@snovader/node-hooks` depends on oxc-transform,
  * which Yarn hoists, and which the project doesn't declare.
  */
-function installYarnNodeModules(directory: string, settings: readonly string[] = []): void {
+function installYarnNodeModules(directory: string, settings: string[] = []): void {
     writeFiles(directory, {
         'package.json': {
             name: 'mapped-consumer',
@@ -1505,7 +1505,7 @@ test(
     }
 );
 
-const invalidMaps: Readonly<Record<string, readonly [map: string | object, reason: RegExp]>> = {
+const invalidMaps: Record<string, [map: string | object, reason: RegExp]> = {
     'invalid JSON': ['{', /: invalid JSON$/],
     'no packages': [{}, /: missing "packages" object$/],
     'no url': [{ packages: { a: {} } }, /: package "a" is missing "url" field$/],
@@ -1544,13 +1544,13 @@ console.log(JSON.stringify(errors));
 
 /** An error that `invalidMapEntry` prints */
 interface MapError {
-    readonly name: string;
-    readonly code: string;
-    readonly message: string;
+    name: string;
+    code: string;
+    message: string;
 }
 
 /** Resolves a specifier with a map, and gives the errors for import and require */
-function invalidMapErrors(name: string, map: string | object, args: readonly string[]): unknown {
+function invalidMapErrors(name: string, map: string | object, args: string[]): unknown {
     const directory = join(sandbox, 'package-map-invalid', name.replaceAll(' ', '-'));
     writeFiles(directory, {
         'node_modules/.package-map.json': map,
@@ -1632,7 +1632,7 @@ const exportedFile = (path: string): string => `module.exports = '${path}';\n`;
  * that are strings, lists, nested conditions, and null; patterns; invalid
  * targets; and invalid keys. `require()` shows which file loads.
  */
-const exportsFixture: Readonly<Record<string, Content>> = {
+const exportsFixture: Record<string, Content> = {
     'exported/package.json': {
         name: 'exported',
         version: '1.0.0',
@@ -1817,11 +1817,11 @@ console.log(JSON.stringify({
 }));
 `;
 
-type Resolution = string | { readonly code: string };
+type Resolution = string | { code: string };
 
 interface ExportsResolutions {
-    readonly exports: Record<string, Resolution[]>;
-    readonly imports: Record<string, Resolution[]>;
+    exports: Record<string, Resolution[]>;
+    imports: Record<string, Resolution[]>;
 }
 
 const exportsProbeArgs = [
@@ -1959,12 +1959,12 @@ registerHooks({ resolve: pnp.resolve, load: pnp.load });
 
 /** A case for the package-map resolve hook, which `packageMapProbe` runs */
 interface PackageMapProbe {
-    readonly windows: boolean;
-    readonly cwd: string;
-    readonly nodeOptions?: string;
-    readonly files: Readonly<Record<string, unknown>>;
-    readonly specifier: string;
-    readonly parentURL: string;
+    windows: boolean;
+    cwd: string;
+    nodeOptions?: string;
+    files: Record<string, unknown>;
+    specifier: string;
+    parentURL: string;
 }
 
 /**
@@ -2023,12 +2023,12 @@ function rootWithDependency(
 }
 
 interface PackageMapPathCase {
-    readonly name: string;
-    readonly probe: PackageMapProbe;
-    readonly expected: unknown;
+    name: string;
+    probe: PackageMapProbe;
+    expected: unknown;
 }
 
-const packageMapPathCases: readonly PackageMapPathCase[] = [
+const packageMapPathCases: PackageMapPathCase[] = [
     {
         name: 'Windows paths: package-map resolve finds the map above the working directory on a drive',
         probe: {

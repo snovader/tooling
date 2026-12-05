@@ -74,7 +74,7 @@ export function resolvePackageExports(
     exports: PackageExports,
     directory: string,
     subpath: string,
-    conditions: readonly string[],
+    conditions: string[],
     importer: ImportingModule | undefined
 ): string {
     const target = resolveExports(exports, subpath, {
@@ -195,7 +195,7 @@ export function getFileFormat(urlString: string): ModuleFormat | null {
 export function moduleNotFoundError(
     specifier: string,
     importerPath: string,
-    conditions: readonly string[]
+    conditions: string[]
 ): Error {
     if (conditions.includes('require')) {
         return Object.assign(

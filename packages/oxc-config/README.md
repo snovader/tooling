@@ -1,7 +1,8 @@
 # @snovader/oxc-config
 
 Shared configuration for oxfmt 0.79 and oxlint 1.94, with presets for Vitest,
-hypotes and Preact, and a plugin with a rule that sorts the names of imports.
+hypotes and Preact, and a plugin with rules that sort the names of imports and
+keep `readonly` to class fields and exported constants.
 
 ```sh
 yarn add --dev @snovader/oxc-config oxfmt oxlint tsrs
@@ -161,6 +162,111 @@ start in lower case, then classes and constants, then names that start
 otherwise, such as with `_`, then types, each in natural order, so `SIZEOF_8`
 comes before `SIZEOF_16`. Its fix moves the names, unless comments lie between
 them.
+
+## no-readonly-types
+
+The base turns on `snovader/no-readonly-types`, which allows `readonly` on class
+fields and in the types of exported constants, and reports it elsewhere.
+
+TypeScript checks readonly arrays, tuples, maps, and sets when a value is
+assigned. A function that takes `readonly string[]` makes each function that it
+passes the value to take a readonly type too, and so on along the data flow. A
+`readonly` member of an interface or a type literal enforces nothing: TypeScript
+assigns an object with a readonly member to a type whose member is mutable, and
+back. On a class field, the modifier keeps the field from being reassigned, as
+`typescript/prefer-readonly` asks. An exported constant is shared by the modules
+that import it, so a readonly type keeps them from changing it.
+
+| Allowed                                      | Example                                                             |
+| -------------------------------------------- | ------------------------------------------------------------------- |
+| A class field, private, static, or declared  | `readonly #items = new Map<string, number>();`                      |
+| A constructor parameter property             | `constructor(private readonly label: string) {}`                    |
+| The annotation of an exported constant       | `export const FLAGS: readonly string[] = ['a'];`                    |
+| The type that an exported constant satisfies | `export const SIZES = [1, 2] as const satisfies readonly number[];` |
+| `as const`                                   | `const NAMES = ['a', 'b'] as const;`                                |
+| A readonly type taken by reference           | `values: Parameters<typeof parse>[0]`                               |
+| A mapped type that removes `readonly`        | `{ -readonly [K in keyof T]: T[K] }`                                |
+
+The rule reports:
+
+- `readonly` on a member of an interface or a type literal, and on an index
+  signature;
+- `readonly T[]` and readonly tuples;
+- `Readonly<T>`, `ReadonlyArray<T>`, `ReadonlyMap<K, V>`, and `ReadonlySet<T>`;
+- `readonly` and `+readonly` in a mapped type, which adds the modifier to
+  members, and makes an array readonly.
+
+It reports them in parameters, exported functions' too, in return types, type
+aliases, and a class field's type, and in constants that aren't exported, at the
+module's top level too. `private readonly items: readonly string[]` is reported
+for its type, not for the modifier.
+
+An exported constant is one declared by `export const`, or a `const` at the
+module's top level that `export { NAME }` or `export default NAME` names. Only
+its own type is allowed: its annotation, or the type that its value satisfies.
+The rule still reports a readonly type in a function in its value, and in the
+parameters and return type of a function type in its annotation. An exported
+`let` is reported.
+
+### Fixes
+
+The rule's fix removes `readonly` from members and index signatures. TypeScript
+doesn't check a member's modifier when it assigns a value, so the fix can't fail
+the type check.
+
+Removing a readonly type can fail it: a value that is readonly, such as one
+`as const` makes, or a library's, can't be passed where a mutable type stands.
+So for readonly types, the rule offers a suggestion, which editors show, and
+which `oxlint --fix-suggestions` applies. It replaces `readonly T[]` with `T[]`,
+`Readonly<T>` with `T`, `ReadonlyArray<T>` with the array type that
+`typescript/array-type` asks for, and `ReadonlyMap` and `ReadonlySet` with `Map`
+and `Set`. It removes `readonly` and `+readonly` from a mapped type.
+
+To clean a project that takes the rule:
+
+1. Run `oxlint --fix`, which removes the members' modifiers.
+2. Run `oxlint --fix-suggestions`, which replaces the readonly types. Run it
+   again for a readonly type inside another, such as
+   `Readonly<Record<string, readonly string[]>>`.
+3. Run `tsc`, and resolve what it reports, as the next section says.
+
+### Readonly types from libraries
+
+Node and libraries declare some values as readonly, such as `builtinModules`
+from `node:module`. Where such a value is passed on, take the library's type by
+reference, rather than writing it out, since no `readonly` is written then:
+
+```ts
+import { builtinModules } from 'node:module';
+
+export function isBuiltin(
+    name: string,
+    names: typeof builtinModules = builtinModules
+): boolean {
+    return names.includes(name);
+}
+```
+
+Or copy the value at the boundary, with `[...values]` or `new Map(entries)`,
+where the code changes it:
+
+```ts
+import { builtinModules } from 'node:module';
+
+export function sortedBuiltins(): string[] {
+    return [...builtinModules].sort();
+}
+```
+
+As a last resort, such as a constraint that accepts the readonly tuples of
+`as const`, disable the rule for the line, and say why:
+
+```ts
+// oxlint-disable-next-line snovader/no-readonly-types -- accepts tuples made `as const`
+export function first<T extends readonly unknown[]>(values: T): T[0] {
+    return values[0];
+}
+```
 
 ## Array types and return types
 

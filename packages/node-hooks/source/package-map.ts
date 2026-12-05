@@ -243,7 +243,7 @@ function findPackageMapPath(): string | undefined {
 }
 
 /** The last value of the option, as `--option=value` or `--option value` */
-function findOptionValue(args: readonly string[]): string | undefined {
+function findOptionValue(args: string[]): string | undefined {
     let value: string | undefined;
 
     for (let index = 0; index < args.length; index++) {
