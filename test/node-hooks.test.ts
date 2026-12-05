@@ -110,9 +110,12 @@ test('the packed package exports each hook from its build, with types', () => {
             ])
         )
     );
-    for (const name of entryPoints) {
-        assert.ok(existsSync(join(installed, `dist/${name}.d.ts`)), name);
-    }
+    // Each entry point is one bundled module, with no chunks or internal
+    // modules beside it, so that importing it loads one file
+    assert.deepEqual(
+        readdirSync(join(installed, 'dist')).sort(),
+        entryPoints.flatMap(name => [`${name}.d.ts`, `${name}.js`]).sort()
+    );
     assert.ok(!existsSync(join(installed, 'source')));
 
     writeFiles(consumer, {

@@ -424,6 +424,29 @@ above its imports, runs on either side of the TypeScript hook:
   through the one that the TypeScript hook appended, or stack traces show the
   positions in the JavaScript.
 
+## Start-up
+
+Each entry point is one bundled module. It imports only Node's built-in modules,
+and `oxc-transform` once the TypeScript hook strips its first file. On an Apple
+M2 Pro, importing an entry point in a fresh process took these medians, on Node
+24.12.0 and 26.13.0:
+
+| Entry point   | Import     |
+| ------------- | ---------- |
+| `package-map` | 3.6–3.9 ms |
+| `pnp`         | 3.6–3.9 ms |
+| `typescript`  | 3.5–3.6 ms |
+| `cache`       | 2.6 ms     |
+| `bytes`       | 2.4 ms     |
+
+Most of that is Node's first import of its built-in modules. A module that
+imports only those of `package-map` takes 3.2–3.4 ms there.
+
+- The entry points share no module. Each hook that reads package.json files
+  keeps its own cache of them, so two hooks can each read the same file once.
+- The package has no source maps. A stack trace from inside a hook names the
+  hook's functions, at lines of the module in `dist/`.
+
 ## Limitations
 
 - Node 24.12 to 24.14 don't run resolve hooks for `require.resolve()`, only for

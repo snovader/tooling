@@ -5,6 +5,7 @@
     "extends": "@snovader/tsconfig/node",
     "include": [
         "*.config.ts",
+        "packages/node-hooks/rolldown.config.ts",
         "packages/node-hooks/scripts",
         "packages/node-hooks/source",
         "packages/oxc-config/scripts",
