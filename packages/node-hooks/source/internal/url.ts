@@ -1,4 +1,5 @@
 import path from 'node:path/posix';
+import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The hooks run for every module, so the common case of a plain URL or path

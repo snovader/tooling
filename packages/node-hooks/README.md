@@ -433,20 +433,20 @@ above its imports, runs on either side of the TypeScript hook:
 
 ## Start-up
 
-Each entry point is one bundled module. It imports only Node's built-in modules,
-and `oxc-transform` once the TypeScript hook strips its first file. It takes
-`fs` from `process.getBuiltinModule()`, and uses the global `process`, rather
-than importing either. A process's first ESM import of `node:fs` and
-`node:process` took about 2.9 ms. On an Apple M2 Pro, importing an entry point
-in a fresh process took these medians, on Node 24.12.0 and 26.13.0:
+Each entry point is one bundled module. It imports only `oxc-transform`, once
+the TypeScript hook strips its first file. It takes Node's built-in modules from
+`process.getBuiltinModule()` rather than importing them. A process's first ESM
+import of `node:fs` and `node:process` took about 3 ms. On an Apple M2 Pro,
+importing an entry point in a fresh process took these medians, on Node 24.12.0
+and 26.13.0:
 
 | Entry point   | Import     |
 | ------------- | ---------- |
-| `package-map` | 0.9 ms     |
-| `pnp`         | 0.8–0.9 ms |
-| `typescript`  | 0.8 ms     |
-| `cache`       | 0.5 ms     |
-| `bytes`       | 0.4 ms     |
+| `package-map` | 0.7–0.8 ms |
+| `pnp`         | 0.7–0.8 ms |
+| `typescript`  | 0.6 ms     |
+| `cache`       | 0.4 ms     |
+| `bytes`       | 0.3 ms     |
 
 An empty module takes 0.2 ms there.
 

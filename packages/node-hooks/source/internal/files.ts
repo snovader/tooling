@@ -1,5 +1,4 @@
-import type { Stats } from 'node:fs';
-import { fs } from './fs.ts';
+import fs from 'node:fs';
 
 /**
  * Whether a path names a file or a directory, through `fs`, which Yarn PnP
@@ -7,7 +6,7 @@ import { fs } from './fs.ts';
  * file, which fails with ENOTDIR.
  */
 export function pathKind(path: string): 'file' | 'directory' | undefined {
-    let stats: Stats | undefined;
+    let stats: fs.Stats | undefined;
     try {
         stats = fs.statSync(path, { throwIfNoEntry: false });
     } catch {

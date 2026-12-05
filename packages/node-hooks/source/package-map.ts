@@ -1,4 +1,5 @@
 import type { ResolveHookSync } from 'node:module';
+import process from 'node:process';
 import { importNotFoundError, moduleNotFoundError } from './internal/errors.ts';
 import { isFile } from './internal/files.ts';
 import { PackageMap } from './internal/package-map.ts';
