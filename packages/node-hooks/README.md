@@ -238,6 +238,11 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
   with `ENOENT`, where Node fails with `ERR_MODULE_NOT_FOUND` or
   `MODULE_NOT_FOUND`. A `require()` of a subpath import checks the file, as Node
   does.
+- In a package without `exports`, the hook remembers the `main` or index file
+  that an import finds, for the rest of the process. If the file is removed
+  later, an import from another module still gets it, and fails as it loads,
+  with `ENOENT`. Node checks the file again, and fails with
+  `ERR_MODULE_NOT_FOUND`. A file that wasn't found is searched for again.
 - Where an import fails as a missing file or a directory, Node's message
   suggests the file that `require()` would find, as in
   `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
@@ -366,7 +371,9 @@ packages hoisted to the top of `node_modules` too.
   it with `ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND`. Leaving the checks to
   Node made an import of 400 packages take about 50 ms longer, as long as Node's
   own option. In a package without `exports`, the hook checks the files, as it
-  searches them.
+  searches them. It remembers the `main` or index file that an import finds, for
+  the rest of the process, as the PnP hook does (see
+  [its differences](#differences-from-nodes-resolution)).
 - Where a `require()` finds no file in a package without `exports`, Node's
   option fails with `ENOENT`, as it opens a file named `false`. The hook fails
   with `MODULE_NOT_FOUND`, as Node does without the option. This was checked on

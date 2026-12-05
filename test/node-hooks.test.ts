@@ -1489,6 +1489,7 @@ function mappedPackages(): Record<string, unknown> {
                 dual: 'dual',
                 plain: 'plain',
                 indexed: 'indexed',
+                changing: 'changing',
                 constructor: 'gone'
             }
         },
@@ -1499,6 +1500,7 @@ function mappedPackages(): Record<string, unknown> {
         dual: { url: mapProjectUrl('packages/dual') },
         plain: { url: mapProjectUrl('packages/plain') },
         indexed: { url: mapProjectUrl('packages/indexed') },
+        changing: { url: mapProjectUrl('packages/changing') },
         imports: {
             url: mapProjectUrl('packages/imports'),
             dependencies: { dual: 'dual', plain: 'plain', lib: 'lib@2', missing: 'gone' }
@@ -1535,6 +1537,43 @@ writeFiles(mapProject, {
     'packages/plain/lib/extra.js': "module.exports = 'extra';\n",
     'packages/indexed/package.json': { name: 'indexed' },
     'packages/indexed/index.js': "module.exports = 'index';\n",
+    // Without exports, and a main that the probe adds and removes
+    'packages/changing/package.json': { name: 'changing', main: 'lib/main' },
+    'importers/second.mjs': 'export const resolve = specifier => import.meta.resolve(specifier);\n',
+    'importers/third.mjs': 'export const resolve = specifier => import.meta.resolve(specifier);\n',
+    'changing-main.mjs': `import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { resolve as resolveInSecond } from './importers/second.mjs';
+import { resolve as resolveInThird } from './importers/third.mjs';
+
+const projectUrl = new URL('./', import.meta.url).href;
+const normalize = text =>
+    text.replaceAll(projectUrl, '<project>/').replaceAll(fileURLToPath(projectUrl), '<project>/');
+const attempt = resolve => {
+    try {
+        return normalize(resolve());
+    } catch ({ code, message }) {
+        return { code, message: normalize(message) };
+    }
+};
+const mainFile = new URL('./packages/changing/lib/main.js', import.meta.url);
+
+const missing = [
+    attempt(() => import.meta.resolve('changing')),
+    attempt(() => import.meta.resolve('changing')),
+    attempt(() => resolveInSecond('changing'))
+];
+
+mkdirSync(new URL('./', mainFile), { recursive: true });
+writeFileSync(mainFile, "module.exports = 'main';\\n");
+const added = attempt(() => resolveInSecond('changing'));
+
+rmSync(mainFile);
+const removed = attempt(() => resolveInThird('changing'));
+const loaded = await import('changing').then(() => 'loaded', error => error.code);
+
+console.log(JSON.stringify({ missing, added, removed, loaded }));
+`,
     // Subpath imports whose targets name packages that the map declares, or doesn't
     'packages/imports/package.json': { name: 'imports', type: 'module', imports: subpathImports },
     'packages/imports/file.cjs': "module.exports = 'file';\n",
@@ -1606,6 +1645,29 @@ test('package-map hook resolves two versions of a package for different importer
             'plain/lib/': [mapProjectUrl('packages/plain/lib/'), 'ERR_UNSUPPORTED_DIR_IMPORT']
         }
     });
+});
+
+test('package-map hook remembers the main of a package without exports that an import finds, and not one that it misses', () => {
+    const notFound = (importer: string): object => ({
+        code: 'ERR_MODULE_NOT_FOUND',
+        message: `Cannot find package '<project>/packages/changing/lib/main' imported from <project>/${importer}`
+    });
+
+    assert.deepEqual(
+        nodeJson(['--import', './register.mjs', 'changing-main.mjs'], { cwd: mapProject }),
+        {
+            missing: [
+                notFound('changing-main.mjs'),
+                notFound('changing-main.mjs'),
+                notFound('importers/second.mjs')
+            ],
+            added: '<project>/packages/changing/lib/main.js',
+            // A new importer gets the file that was found, which fails as it
+            // loads, where Node would fail to resolve it
+            removed: '<project>/packages/changing/lib/main.js',
+            loaded: 'ENOENT'
+        }
+    );
 });
 
 test(
