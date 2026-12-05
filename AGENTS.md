@@ -198,6 +198,14 @@ intent, not a requirement to preserve every detail.
   package.json files in `internal/packages.ts`. Two hooks can each read the same
   package.json once. Keep state that the entry points have to share out of the
   internal modules.
+- The bundles take Node's built-in modules from `process.getBuiltinModule()`,
+  and `node:process` from the global `process`, which a plugin in
+  `rolldown.config.ts` puts in place of their imports. A process's first ESM
+  import of `node:fs` and `node:process` took about 3 ms, most of the time to
+  import an entry point. So import built-ins in the source as usual, by `node:`
+  specifiers. Read `fs` through its default export where a preloaded script may
+  patch it, as Yarn PnP does: a named export is read when the bundle is
+  evaluated.
 - The bundles have no source maps. A stack trace names the functions of the
   source, in the bundle, and a comment in the bundle names each source module. A
   map would name source files that the package doesn't publish.
