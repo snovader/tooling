@@ -1,10 +1,12 @@
 {
-    // The modules that the package publishes, which tsc compiles to `dist`
-    // with their declarations, and which the exports of package.json's
-    // publishConfig name
+    // The declarations of the entry points that package.json's publishConfig
+    // exports, beside rolldown's bundles in `dist`. tsc writes those of the
+    // internal modules too, which the package's `files` leave out, as no
+    // entry point's declarations import them.
     "extends": "@snovader/tsconfig/node",
     "compilerOptions": {
         "declaration": true,
+        "emitDeclarationOnly": true,
         "noEmit": false,
         "outDir": "dist",
         "rewriteRelativeImportExtensions": true,

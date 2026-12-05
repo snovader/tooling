@@ -190,6 +190,17 @@ intent, not a requirement to preserve every detail.
   protector for the rest of the process. Keep the tests that a large module
   loaded through the hooks leaves the protector intact, which run Node with
   `--trace-protector-invalidation`.
+- Each entry point is published as one module, which rolldown bundles with the
+  internal modules that it uses. In tsc's output, an entry point loaded one
+  module per source file, and that took up to twice as long at start-up. The
+  bundles share no chunk, since each chunk is a module to load again. So each
+  bundle has its own copy of the internal modules' state, such as the cache of
+  package.json files in `internal/packages.ts`. Two hooks can each read the same
+  package.json once. Keep state that the entry points have to share out of the
+  internal modules.
+- The bundles have no source maps. A stack trace names the functions of the
+  source, in the bundle, and a comment in the bundle names each source module. A
+  map would name source files that the package doesn't publish.
 - The hooks are synchronous, for `module.registerHooks`. Where a hook does what
   Node does, match Node's behavior, and list each difference in the README's
   differences from Node's stripping or limitations.
@@ -257,10 +268,14 @@ intent, not a requirement to preserve every detail.
 - Name TypeScript and JavaScript files and their folders in kebab-case, as
   `require-yarn.ts`, whatever they export. oxlint checks the files' names.
 - `@snovader/oxc-config` and `@snovader/node-hooks` are written in TypeScript
-  under `source/`. Their `build` script compiles it to `dist/`, with
-  declarations, through `tsconfig.dist.json`, and their `prepack` runs it. In
-  this repository, their exports name the source; the published package's, in
-  `publishConfig`, name the build. A new entry point goes in both.
+  under `source/`, and their `prepack` runs their `build` script.
+  `@snovader/oxc-config`'s compiles the source to `dist/`, with declarations,
+  through `tsconfig.dist.json`. `@snovader/node-hooks`' bundles each entry point
+  into one module in `dist/` with rolldown, through `rolldown.config.ts`. Then
+  tsc writes the declarations beside them, through `tsconfig.dist.json`. In this
+  repository, their exports name the source; the published package's, in
+  `publishConfig`, name the build. A new entry point goes in both, and in
+  `@snovader/node-hooks`' `rolldown.config.ts`.
 - `@snovader/tsconfig` publishes its JSON files as they are. Extend a preset by
   the subpath that `exports` names; a new preset goes in `exports` and in the
   tests' `SUBPATHS`.
