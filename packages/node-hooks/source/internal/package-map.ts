@@ -27,7 +27,7 @@ export interface Importer {
 /** The package that a bare specifier names, and its subpath */
 export interface PackageTarget {
     readonly directory: string;
-    /** `''` for the package's root, as resolve-pkg-maps takes it */
+    /** `''` for the package's root, without the leading `./` */
     readonly subpath: string;
 }
 

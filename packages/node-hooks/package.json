@@ -72,17 +72,8 @@
     "dependencies": {
         "oxc-transform": "^0.161.0"
     },
-    "peerDependencies": {
-        "resolve-pkg-maps": "^1.0.0"
-    },
-    "peerDependenciesMeta": {
-        "resolve-pkg-maps": {
-            "optional": true
-        }
-    },
     "devDependencies": {
         "@snovader/tsconfig": "workspace:^",
-        "resolve-pkg-maps": "^1.0.0",
         "typescript": "7.0.2"
     }
 }
