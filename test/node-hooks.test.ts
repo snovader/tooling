@@ -940,11 +940,12 @@ test("Yarn PnP projects load TypeScript, and the PnP hooks resolve packages' exp
             dependencies: {
                 '@snovader/node-hooks': `file:${tarball}`,
                 dual: 'file:./dual',
-                // Installed under names that differ from their package.json
+                // Installed under names that differ from their package.json.
+                // resolve-pkg-maps is only a package with exports from the
+                // registry, for the npm: alias.
                 aliased: 'file:./target',
                 'aliased-maps': 'npm:resolve-pkg-maps@^1.0.0',
                 nameless: 'file:./nameless',
-                'resolve-pkg-maps': '^1.0.0',
                 // TypeScript in Yarn's zip archive, which the PnP load hook reads
                 typed: 'file:./typed',
                 // A file in the archive, for the bytes hook
@@ -1148,9 +1149,9 @@ function installYarnNodeModules(directory: string, settings: readonly string[] =
             workspaces: ['packages/*'],
             dependencies: {
                 '@snovader/node-hooks': `file:${tarball}`,
-                'resolve-pkg-maps': '^1.0.0',
                 '@scope/dual': 'file:./dual',
                 plain: 'file:./plain',
+                // Only a package with exports from the registry, for the alias
                 'aliased-maps': 'npm:resolve-pkg-maps@^1.0.0',
                 workspace: 'workspace:^'
             }
@@ -1302,12 +1303,11 @@ test(
 );
 
 /**
- * A project of hand-written maps, which npm installs the hooks and their peer
- * dependency into. The packages are outside node_modules, and the maps name
- * them by absolute file URLs, without a trailing slash, which Node 24 reads
- * as Node 26 does.
+ * A project of hand-written maps, which npm installs the hooks into. The
+ * packages are outside node_modules, and the maps name them by absolute file
+ * URLs, without a trailing slash, which Node 24 reads as Node 26 does.
  */
-installNodeModules(join(sandbox, 'package-map-npm'), [tarball, 'resolve-pkg-maps@^1.0.0']);
+installNodeModules(join(sandbox, 'package-map-npm'), [tarball]);
 // Modules have real paths, which the maps' URLs have to match
 const mapProject = realpathSync(join(sandbox, 'package-map-npm'));
 
@@ -1409,8 +1409,6 @@ console.log(JSON.stringify(resolutions(specifiers, import.meta)));
 });
 
 test('package-map hook resolves two versions of a package for different importers, with and without exports', () => {
-    // The hooks' package isn't in the map. Loading resolve-pkg-maps through
-    // the hook would fail, so the exports show that it loads before.
     assert.deepEqual(nodeJson(['--import', './register.mjs', 'main.mjs'], { cwd: mapProject }), {
         versions: ['lib 1', 'lib 2'],
         dual: ['import', 'require', 'feature', 'feature'],
@@ -1463,8 +1461,7 @@ test(
     'package-map hook reads the map that --experimental-package-map names, in the arguments or NODE_OPTIONS',
     { skip: !hasNativePackageMap && 'this Node has no package maps' },
     () => {
-        // Node's own map resolves the hooks, and the hooks' peer dependency,
-        // before the hook is registered
+        // Node's own map resolves the hooks before the hook is registered
         const hooksDirectory = realpathSync(join(mapProject, 'node_modules/@snovader/node-hooks'));
         const packages = mappedPackages();
         writeFiles(mapProject, {
@@ -1475,13 +1472,7 @@ test(
                         url: pathToFileURL(mapProject).href,
                         dependencies: { '@snovader/node-hooks': 'hooks', lib: 'lib@2' }
                     },
-                    hooks: {
-                        url: pathToFileURL(hooksDirectory).href,
-                        dependencies: { 'resolve-pkg-maps': 'resolve-pkg-maps' }
-                    },
-                    'resolve-pkg-maps': {
-                        url: pathToFileURL(join(mapProject, 'node_modules/resolve-pkg-maps')).href
-                    }
+                    hooks: { url: pathToFileURL(hooksDirectory).href }
                 }
             },
             // The map that the hook finds otherwise doesn't name lib for the project
@@ -1633,55 +1624,336 @@ test('package-map hook leaves resolution to Node in a project without a map, as 
     );
 });
 
-test("package-map hook fails an import of a package's exports without its peer dependency, and resolves the rest", () => {
-    // npm left out the peer dependency in the consumer, which has the hooks
-    writeFiles(consumer, { 'package-map/register.mjs': packageMapRegister });
-    const directory = join(sandbox, 'package-map-peer');
-    writeFiles(directory, {
-        'packages/exported/package.json': { exports: './index.js' },
-        'packages/exported/index.js': "module.exports = 'exported';\n",
-        'packages/plain/package.json': {},
-        'packages/plain/index.js': "module.exports = 'plain';\n",
-        'entry.mjs': `try {
-    await import('exported');
-} catch ({ message, cause }) {
-    console.log(JSON.stringify({ message, cause: cause?.code }));
+/** A file of the exports fixture, which exports its own path */
+const exportedFile = (path: string): string => `module.exports = '${path}';\n`;
+
+/**
+ * Two packages whose `exports` and `imports` cover Node's algorithm: targets
+ * that are strings, lists, nested conditions, and null; patterns; invalid
+ * targets; and invalid keys. `require()` shows which file loads.
+ */
+const exportsFixture: Readonly<Record<string, Content>> = {
+    'exported/package.json': {
+        name: 'exported',
+        version: '1.0.0',
+        exports: {
+            '.': './main.js',
+            './probe': './probe.mjs',
+            './list': ['./list.js', './unused.js'],
+            './list-skips-invalid': ['list.js', './list.js'],
+            './list-conditions': [{ browser: './browser.js' }, './list.js'],
+            './list-of-invalid': ['./../outside.js'],
+            './list-empty': [],
+            './nested': {
+                node: { import: './nested-import.js', require: './nested-require.js' },
+                default: './nested-default.js'
+            },
+            './fall-through': { import: { browser: './browser.js' }, default: './fallback.js' },
+            './excluded': null,
+            './excluded-condition': { import: null, default: './fallback.js' },
+            './features/*': './features/*.js',
+            './features/*.js': './features/*.js',
+            './features/internal/*': null,
+            './wild/*': './wild/*.js',
+            './invalid-prefix': 'main.js',
+            './invalid-parent': './../outside.js',
+            './invalid-encoded': './%2E%2e/outside.js',
+            './invalid-node-modules': './node_modules/dependency/index.js',
+            // URL's parser drops the tab, which makes `..`
+            './invalid-hidden-parent': './.\t./outside.js',
+            './invalid-type': 1,
+            './numeric': { 0: './main.js', default: './main.js' }
+        },
+        imports: {
+            '#exact': './internal/exact.js',
+            '#internal/*': './internal/*.js',
+            '#internal/private/*': null,
+            '#conditional': { import: './internal/import.js', default: './internal/default.js' },
+            '#fall-through': {
+                import: { browser: './internal/browser.js' },
+                default: './internal/default.js'
+            },
+            '#invalid': '../outside.js',
+            '#empty': '',
+            '#/internal': './internal/a.js'
+        }
+    },
+    ...Object.fromEntries(
+        [
+            'main.js',
+            'list.js',
+            'fallback.js',
+            'nested-import.js',
+            'nested-require.js',
+            'nested-default.js',
+            'features/a.js',
+            'wild/a.js',
+            'internal/exact.js',
+            'internal/a.js',
+            'internal/import.js',
+            'internal/default.js'
+        ].map(path => [`exported/${path}`, exportedFile(path)])
+    ),
+    // Gives the probe a module in the package, whose imports resolve
+    'exported/probe.mjs': 'export const importMeta = import.meta;\n',
+    'mixed-keys/package.json': {
+        name: 'mixed-keys',
+        version: '1.0.0',
+        exports: { '.': './main.js', import: './main.js' }
+    },
+    'mixed-keys/main.js': exportedFile('main.js')
+};
+
+/** What an import and a `require()` give: a URL or a file's path, or a code */
+const expectedExports = {
+    exported: ['<exported>/main.js', 'main.js'],
+    // `pkg/` names the package's directory, which `exports` can't export
+    'exported/': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    'exported/list': ['<exported>/list.js', 'list.js'],
+    'exported/list-skips-invalid': ['<exported>/list.js', 'list.js'],
+    'exported/list-conditions': ['<exported>/list.js', 'list.js'],
+    'exported/list-of-invalid': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/list-empty': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    'exported/nested': ['<exported>/nested-import.js', 'nested-require.js'],
+    // A condition that selects nothing falls through to the next, and null stops
+    'exported/fall-through': ['<exported>/fallback.js', 'fallback.js'],
+    'exported/excluded': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    'exported/excluded-condition': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'fallback.js'],
+    // The longest text before the `*` wins, and then the longest key
+    'exported/features/a': ['<exported>/features/a.js', 'features/a.js'],
+    'exported/features/a.js': ['<exported>/features/a.js', 'features/a.js'],
+    'exported/features/internal/a': [
+        'ERR_PACKAGE_PATH_NOT_EXPORTED',
+        'ERR_PACKAGE_PATH_NOT_EXPORTED'
+    ],
+    'exported/features/internal/a.js': [
+        'ERR_PACKAGE_PATH_NOT_EXPORTED',
+        'ERR_PACKAGE_PATH_NOT_EXPORTED'
+    ],
+    'exported/wild/a': ['<exported>/wild/a.js', 'wild/a.js'],
+    'exported/wild/../main': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
+    'exported/wild/node_modules/a': [
+        'ERR_INVALID_MODULE_SPECIFIER',
+        'ERR_INVALID_MODULE_SPECIFIER'
+    ],
+    'exported/wild/%2e%2e/main': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
+    'exported/invalid-prefix': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/invalid-parent': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/invalid-encoded': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/invalid-node-modules': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/invalid-hidden-parent': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/invalid-type': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    'exported/numeric': ['ERR_INVALID_PACKAGE_CONFIG', 'ERR_INVALID_PACKAGE_CONFIG'],
+    'exported/missing': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    'mixed-keys': ['ERR_INVALID_PACKAGE_CONFIG', 'ERR_INVALID_PACKAGE_CONFIG']
+};
+
+// Node 24.14 resolves an import that starts with `#/`, and earlier releases
+// reject it. The PnP hook resolves it on every Node.
+const rejectsSlashImports = /^v24\.1[23]\./.test(process.version);
+
+/** What a module of the package gets for each import, as `expectedExports` */
+const expectedImports = {
+    '#exact': ['<exported>/internal/exact.js', 'internal/exact.js'],
+    '#internal/a': ['<exported>/internal/a.js', 'internal/a.js'],
+    '#internal/private/a': ['ERR_PACKAGE_IMPORT_NOT_DEFINED', 'ERR_PACKAGE_IMPORT_NOT_DEFINED'],
+    '#conditional': ['<exported>/internal/import.js', 'internal/default.js'],
+    '#fall-through': ['<exported>/internal/default.js', 'internal/default.js'],
+    '#invalid': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    // Node looks for a package without a name, whose messages the PnP hook
+    // doesn't reproduce
+    '#empty': ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    // Node 24.12 and 24.13 reject a specifier that starts with `#/`
+    '#/internal': rejectsSlashImports
+        ? ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
+        : ['<exported>/internal/a.js', 'internal/a.js'],
+    '#missing': ['ERR_PACKAGE_IMPORT_NOT_DEFINED', 'ERR_PACKAGE_IMPORT_NOT_DEFINED'],
+    '#internal/': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
+    '#': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
+};
+
+/**
+ * Prints the import and the `require()` of each specifier that argv names,
+ * from the project and from a module of the package: a URL, the path that a
+ * file exports, or the error's name, code, and message. The packages' and the
+ * project's paths become placeholders, which differ between installs.
+ */
+const exportsProbe = `import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { importMeta } from 'exported/probe';
+
+const { exports, imports } = JSON.parse(process.argv[2]);
+
+// A package's directory, as a path or a URL, which an install chooses
+const packageDirectory = /\\S*\\/node_modules\\/(exported|mixed-keys)\\//g;
+const projectUrl = new URL('./', import.meta.url).href;
+const normalize = text =>
+    text
+        .replaceAll(packageDirectory, '<$1>/')
+        .replaceAll(projectUrl, '<project>/')
+        .replaceAll(fileURLToPath(projectUrl), '<project>/');
+
+const attempt = resolve => {
+    try {
+        return normalize(resolve());
+    } catch ({ name, code, message }) {
+        return { name, code, message: normalize(message) };
+    }
+};
+
+function resolutions(specifiers, meta) {
+    const require = createRequire(meta.url);
+    return Object.fromEntries(
+        specifiers.map(specifier => [
+            specifier,
+            [attempt(() => meta.resolve(specifier)), attempt(() => require(specifier))]
+        ])
+    );
 }
-console.log(JSON.stringify((await import('plain')).default));
-`
-    });
-    const realDirectory = realpathSync(directory);
-    writeFiles(directory, {
-        'node_modules/.package-map.json': {
-            packages: {
-                root: {
-                    url: pathToFileURL(realDirectory).href,
-                    dependencies: { exported: 'exported', plain: 'plain' }
-                },
-                exported: { url: pathToFileURL(join(realDirectory, 'packages/exported')).href },
-                plain: { url: pathToFileURL(join(realDirectory, 'packages/plain')).href }
+
+console.log(JSON.stringify({
+    exports: resolutions(exports, import.meta),
+    imports: resolutions(imports, importMeta)
+}));
+`;
+
+type Resolution = string | { readonly code: string };
+
+interface ExportsResolutions {
+    readonly exports: Record<string, Resolution[]>;
+    readonly imports: Record<string, Resolution[]>;
+}
+
+const exportsProbeArgs = [
+    'probe.mjs',
+    JSON.stringify({ exports: Object.keys(expectedExports), imports: Object.keys(expectedImports) })
+];
+
+/**
+ * Leaves out what the PnP hook gives apart from Node: the messages of an
+ * empty import target, and `#/`, which Node 24.12 and 24.13 reject
+ */
+function withoutPnpDifferences(resolutions: ExportsResolutions): ExportsResolutions {
+    const { '#empty': empty, '#/internal': slashImport, ...imports } = resolutions.imports;
+    const codes = empty.map(result => (typeof result === 'string' ? result : result.code));
+
+    return {
+        exports: resolutions.exports,
+        imports: {
+            ...imports,
+            '#empty': codes,
+            ...(!rejectsSlashImports && { '#/internal': slashImport })
+        }
+    };
+}
+
+/** Each resolution's URL or path, or its error's code */
+function resolutionCodes(resolutions: ExportsResolutions): unknown {
+    const codes = (field: Record<string, Resolution[]>): unknown =>
+        Object.fromEntries(
+            Object.entries(field).map(([specifier, results]) => [
+                specifier,
+                results.map(result => (typeof result === 'string' ? result : result.code))
+            ])
+        );
+
+    return { exports: codes(resolutions.exports), imports: codes(resolutions.imports) };
+}
+
+/** The fixture in node_modules, as npm installs it, with a map of it */
+const exportsProject = join(sandbox, 'exports-node-modules');
+installNodeModules(exportsProject, [tarball]);
+const realExportsProject = realpathSync(exportsProject);
+writeFiles(join(exportsProject, 'node_modules'), exportsFixture);
+writeFiles(exportsProject, {
+    'node_modules/.package-map.json': {
+        packages: {
+            project: {
+                url: pathToFileURL(realExportsProject).href,
+                dependencies: { exported: 'exported', 'mixed-keys': 'mixed-keys' }
+            },
+            exported: {
+                url: pathToFileURL(join(realExportsProject, 'node_modules/exported')).href
+            },
+            'mixed-keys': {
+                url: pathToFileURL(join(realExportsProject, 'node_modules/mixed-keys')).href
             }
         }
+    },
+    'register.mjs': packageMapRegister,
+    'probe.mjs': exportsProbe
+});
+
+let unhookedResolutions: ExportsResolutions | undefined;
+
+/** What Node resolves without hooks, which ignores the map */
+function resolveExportsWithoutHooks(): ExportsResolutions {
+    unhookedResolutions ??= nodeJson(exportsProbeArgs, {
+        cwd: exportsProject
+    }) as ExportsResolutions;
+    return unhookedResolutions;
+}
+
+test('Node resolves the exports fixture without hooks as the tables say', () => {
+    assert.deepEqual(resolutionCodes(resolveExportsWithoutHooks()), {
+        exports: expectedExports,
+        imports: expectedImports
+    });
+});
+
+test("package-map hook resolves packages' exports as Node does without hooks, with Node's errors", () => {
+    const hooked = nodeJson(['--import', './register.mjs', ...exportsProbeArgs], {
+        cwd: exportsProject
     });
 
-    const output = succeed(
-        process.execPath,
-        ['--import', join(consumer, 'package-map/register.mjs'), 'entry.mjs'],
-        { cwd: directory }
-    );
-    assert.deepEqual(
-        output
-            .trim()
-            .split('\n')
-            .map(line => JSON.parse(line) as unknown),
-        [
-            {
-                message:
-                    "@snovader/node-hooks/package-map needs its peer dependency 'resolve-pkg-maps' to resolve packages' exports",
-                cause: 'MODULE_NOT_FOUND'
+    assert.deepEqual(hooked, resolveExportsWithoutHooks());
+});
+
+test("PnP hooks resolve packages' exports and imports as Node does without hooks, with Node's errors", () => {
+    const directory = join(sandbox, 'exports-pnp');
+    writeFiles(directory, {
+        ...exportsFixture,
+        'package.json': {
+            name: 'exports-pnp',
+            private: true,
+            type: 'module',
+            dependencies: {
+                '@snovader/node-hooks': `file:${tarball}`,
+                exported: 'file:./exported',
+                'mixed-keys': 'file:./mixed-keys'
             },
-            'plain'
-        ]
+            dependenciesMeta: { '@snovader/node-hooks': { unplugged: true } }
+        },
+        // This temporary consumer creates its own lockfile, including in CI
+        '.yarnrc.yml': 'nodeLinker: pnp\nenableTelemetry: false\nenableImmutableInstalls: false\n',
+        'yarn.lock': '',
+        // Only Yarn's CommonJS runtime runs, so the hooks are imported by path
+        'register.mjs': `import { createRequire, registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const pnp = await import(pathToFileURL(require.resolve('@snovader/node-hooks/pnp')).href);
+registerHooks({ resolve: pnp.resolve, load: pnp.load });
+`,
+        'probe.mjs': exportsProbe
+    });
+    succeed(process.execPath, [YARN, 'install'], { cwd: directory });
+
+    const hooked = nodeJson(
+        ['--require', './.pnp.cjs', '--import', './register.mjs', ...exportsProbeArgs],
+        { cwd: directory }
+    ) as ExportsResolutions;
+
+    assert.deepEqual(resolutionCodes(hooked), {
+        exports: expectedExports,
+        imports: {
+            ...expectedImports,
+            '#/internal': ['<exported>/internal/a.js', 'internal/a.js']
+        }
+    });
+    assert.deepEqual(
+        withoutPnpDifferences(hooked),
+        withoutPnpDifferences(resolveExportsWithoutHooks())
     );
 });
 
@@ -1698,7 +1970,7 @@ interface PackageMapProbe {
 /**
  * Runs the package-map resolve hook on Windows or POSIX paths on any
  * platform, as `pathProbe` does, with the working directory and NODE_OPTIONS
- * of the case. It runs in the project that has the hooks' peer dependency.
+ * of the case. It runs in the project of hand-written maps.
  */
 const packageMapProbe = `import fs from 'node:fs';
 

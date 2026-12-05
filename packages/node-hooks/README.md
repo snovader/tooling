@@ -164,16 +164,13 @@ and resolve built-ins without it (see [Composing hooks](#composing-hooks)).
 Yarn's ES module loader:
 
 - Packages resolve through their `exports`, and subpath imports through the
-  `imports` of the importing package.
+  `imports` of the importing package, as Node resolves them.
 - Outside an ES module package, a path without an extension tries `.js`, `.ts`,
   `.json`, and `index` files.
 - Files are read through `fs`, which Yarn's runtime patches to read its zip
   archives.
 
-It needs:
-
-- Yarn's runtime, loaded with `--require ./.pnp.cjs`;
-- the optional peer dependency `resolve-pkg-maps`.
+It needs Yarn's runtime, loaded with `--require ./.pnp.cjs`.
 
 Without Yarn's ES module loader, Node can't resolve this package by name from an
 ES module, nor import files from Yarn's archives. Resolve the package through
@@ -213,6 +210,26 @@ registerHooks({ resolve: cache.resolve });
 node --require ./.pnp.cjs --import ./register.mjs app.ts
 ```
 
+### Differences from Node's resolution
+
+A package's `exports` and `imports` fail as they fail in Node, with the same
+codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
+`ERR_INVALID_PACKAGE_TARGET`. The PnP hook differs from Node in these ways:
+
+- Node warns with DEP0155 for a subpath that ends with `/` and matches a
+  pattern, and with DEP0166 for an empty segment, as in `./dist//index.js`. The
+  hook doesn't.
+- On Windows, the messages name paths with forward slashes.
+- An `imports` target that names a package, such as
+  `"#dependency": "dependency"`, resolves as a path in the importing package,
+  rather than as the package. A target that names a built-in module goes to the
+  next hook.
+- An empty `imports` target fails with Node's codes, `ERR_MODULE_NOT_FOUND` on
+  import and `MODULE_NOT_FOUND` on require, but with messages of its own.
+- Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in
+  `#/utils.js`, with `ERR_INVALID_MODULE_SPECIFIER`. The hook resolves it, as
+  Node 24.14 and later do.
+
 ## Package maps
 
 `@snovader/node-hooks/package-map` resolves packages through a
@@ -235,11 +252,6 @@ registerHooks({ resolve });
 ```sh
 node --import ./register.mjs app.js
 ```
-
-Packages with `exports` need the optional peer dependency `resolve-pkg-maps`.
-The hook loads it when it's imported, before it's registered, so that it never
-resolves its own dependency. Without it, an import of a package with `exports`
-fails.
 
 The hook finds the map once, at the first bare specifier:
 
@@ -311,9 +323,8 @@ packages hoisted to the top of `node_modules` too.
   the slash, and so does the hook. This was checked on Node 24.22.3, and Node
   24.20.0's source reads the URL in the same way.
 - Node prints an `ExperimentalWarning`; the hook doesn't.
-- `resolve-pkg-maps` resolves the `exports`, with the first target that the
-  conditions select. Its errors, such as `ERR_PACKAGE_PATH_NOT_EXPORTED`, have
-  messages of its own.
+- The hook resolves `exports` as Node does, with Node's errors, but doesn't warn
+  with DEP0155 or DEP0166 for a deprecated subpath or target.
 - The hook returns a file's URL without checking that the file exists, and
   without resolving symbolic links. A missing file fails when it loads, with
   `ENOENT`, where Node fails to resolve it with `ERR_MODULE_NOT_FOUND` or

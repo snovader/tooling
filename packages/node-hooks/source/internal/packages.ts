@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import type { ModuleFormat, ResolveFnOutput } from 'node:module';
 import path from 'node:path/posix';
-import type { PathConditionsMap, resolveExports } from 'resolve-pkg-maps';
+import {
+    resolveExports,
+    type ImportingModule,
+    type PackageExports,
+    type PackageImports
+} from './exports.ts';
 import {
     extnameFromUrl,
     fileUrlToPath,
@@ -11,8 +16,8 @@ import {
 
 export interface PackageData {
     directory: string;
-    exports?: PathConditionsMap;
-    imports?: PathConditionsMap;
+    exports?: PackageExports;
+    imports?: PackageImports;
     main?: string;
     module?: string;
     type?: ModuleFormat;
@@ -21,11 +26,9 @@ export interface PackageData {
 /** A bare specifier's package name, and its subpath without the leading `./` */
 export interface PackageRequest {
     name: string;
-    /** `''` for the package's root, as resolve-pkg-maps takes it */
+    /** `''` for the package's root */
     subpath: string;
 }
-
-export type ResolveExports = typeof resolveExports;
 
 const packageCache = new Map<string, PackageData | false>();
 
@@ -50,20 +53,43 @@ export function parsePackageRequest(specifier: string): PackageRequest {
 }
 
 /**
- * Resolves a subpath of a package through its `exports`, with the first target
- * that the conditions select, to a URL in the package's directory. Throws
- * resolve-pkg-maps' errors, such as `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+ * A bare specifier's subpath as `exports` take it: `.` for the package, `./`
+ * for `pkg/`, which names its directory, or `./name`
+ */
+export function exportsSubpath(specifier: string, subpath: string): string {
+    if (subpath) {
+        return `./${subpath}`;
+    }
+
+    return specifier.endsWith('/') ? './' : '.';
+}
+
+/**
+ * Resolves a subpath of a package, from `exportsSubpath`, through its
+ * `exports`, to a URL in the package's directory. Throws Node's errors, such
+ * as `ERR_PACKAGE_PATH_NOT_EXPORTED`, which name the importer where it's
+ * given.
  */
 export function resolvePackageExports(
-    exports: PathConditionsMap,
+    exports: PackageExports,
     directory: string,
     subpath: string,
-    conditions: string[],
-    resolve: ResolveExports
+    conditions: readonly string[],
+    importer: ImportingModule | undefined
 ): string {
-    const [target] = resolve(exports, subpath, conditions);
+    const target = resolveExports(exports, subpath, {
+        conditions,
+        packageJsonPath: packageJsonPath(directory),
+        importer
+    });
 
     return new URL(target, pathToFileUrl(`${directory}/`)).href;
+}
+
+/** The path of a directory's package.json, a path with forward slashes */
+export function packageJsonPath(directory: string): string {
+    // path.join would turn the // of a UNC share into /
+    return `${directory === '/' ? '' : directory}/package.json`;
 }
 
 /**
@@ -109,11 +135,7 @@ export function readPackage(directory: string): PackageData | undefined {
 /** Reads a directory's package.json, or gives false where it has none */
 function readPackageFile(directory: string): PackageData | false {
     try {
-        // path.join would turn the // of a UNC share into /
-        const content = fs.readFileSync(
-            `${directory === '/' ? '' : directory}/package.json`,
-            'utf8'
-        );
+        const content = fs.readFileSync(packageJsonPath(directory), 'utf8');
 
         const { type, main, module, exports, imports } = JSON.parse(
             content
@@ -164,6 +186,32 @@ export function getFileFormat(urlString: string): ModuleFormat | null {
         default:
             return readPackageScope(urlString)?.type ?? 'commonjs';
     }
+}
+
+/**
+ * Node's error for a package that it can't find: `ERR_MODULE_NOT_FOUND` for
+ * an import, `MODULE_NOT_FOUND` for a `require()`
+ */
+export function moduleNotFoundError(
+    specifier: string,
+    importerPath: string,
+    conditions: readonly string[]
+): Error {
+    if (conditions.includes('require')) {
+        return Object.assign(
+            new Error(
+                `Cannot find module '${specifier}'\nRequire stack:\n- ${importerPath}`
+            ),
+            { code: 'MODULE_NOT_FOUND', requireStack: [importerPath] }
+        );
+    }
+
+    return Object.assign(
+        new Error(
+            `Cannot find package '${specifier}' imported from ${importerPath}`
+        ),
+        { code: 'ERR_MODULE_NOT_FOUND' }
+    );
 }
 
 export function resolveBuiltin(specifier: string): ResolveFnOutput {

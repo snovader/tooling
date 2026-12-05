@@ -13,7 +13,8 @@ intent, not a requirement to preserve every detail.
   `@snovader/node-hooks`, `typescript.ts` strips types, `bytes.ts` loads bytes,
   `cache.ts` caches resolutions, `pnp.ts` resolves through Yarn PnP,
   `package-map.ts` resolves through a package map, and `internal/` holds what
-  they share, such as `internal/package-map.ts`'s map.
+  they share, such as `internal/package-map.ts`'s map and `internal/exports.ts`,
+  which resolves packages' `exports` and `imports` as Node does.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -257,9 +258,8 @@ intent, not a requirement to preserve every detail.
   tests' `SUBPATHS`.
 - The configuration packages have no dependencies. The tools that they configure
   are optional peer dependencies, which the consumer installs.
-  `@snovader/node-hooks` depends only on `oxc-transform`, with
-  `resolve-pkg-maps` as an optional peer dependency for its PnP hooks. Adding a
-  dependency needs strong justification.
+  `@snovader/node-hooks` depends only on `oxc-transform`. Adding a dependency
+  needs strong justification.
 
 ## Documentation
 

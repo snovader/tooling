@@ -1,7 +1,7 @@
-import { createRequire, isBuiltin, type ResolveHookSync } from 'node:module';
+import { isBuiltin, type ResolveHookSync } from 'node:module';
 import path from 'node:path/posix';
 import process from 'node:process';
-import type * as ResolvePkgMaps from 'resolve-pkg-maps';
+import type { ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
     PackageMap,
@@ -9,9 +9,10 @@ import {
     type PackageTarget
 } from './internal/package-map.ts';
 import {
+    exportsSubpath,
+    moduleNotFoundError,
     readPackage,
-    resolvePackageExports,
-    type ResolveExports
+    resolvePackageExports
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
@@ -44,20 +45,6 @@ const mainSuffixes = [
 ];
 const indexFiles = ['index.js', 'index.json', 'index.node'];
 
-/**
- * The peer dependency resolve-pkg-maps, which is loaded with the module,
- * before the hook is registered, so that the hook never resolves its own
- * dependency. Its failure waits until a package's `exports` need it.
- */
-let resolveExports: ResolveExports | undefined;
-let resolvePkgMapsError: unknown;
-try {
-    const require = createRequire(import.meta.url);
-    ({ resolveExports } = require('resolve-pkg-maps') as typeof ResolvePkgMaps);
-} catch (error) {
-    resolvePkgMapsError = error;
-}
-
 // The map once it's found, null where there is none, and the error of
 // loading it, which every bare specifier after it throws
 let packageMap: PackageMap | null | undefined;
@@ -86,7 +73,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
 
     const target = map.resolve(specifier, importer);
     if (!target) {
-        throw notFoundError(specifier, importer, context.conditions);
+        throw moduleNotFoundError(specifier, importer.path, context.conditions);
     }
 
     return resolveInPackage(target, specifier, context, nextResolve, importer);
@@ -139,17 +126,19 @@ function resolveInPackage(
 
     let url: string;
 
-    if (pkg?.exports) {
-        if (namesDirectory) {
-            throw notExportedError(directory, importer);
-        }
+    if (pkg?.exports != null) {
+        // Node's errors name the importer of an import, and not of a require()
+        const exportsImporter: ImportingModule | undefined =
+            parentURL && !isRequire
+                ? { path: importer.path, url: parentURL }
+                : undefined;
 
         url = resolvePackageExports(
             pkg.exports,
             directory,
-            subpath,
+            exportsSubpath(specifier, subpath),
             conditions,
-            getResolveExports()
+            exportsImporter
         );
     } else if (isRequire) {
         // Node's CommonJS resolution tries extensions, directories, and the
@@ -201,45 +190,6 @@ function resolveLegacyMain(
 }
 
 /**
- * Node's error for a package that the importer's dependencies don't name:
- * `ERR_MODULE_NOT_FOUND` for an import, `MODULE_NOT_FOUND` for a `require()`
- */
-function notFoundError(
-    specifier: string,
-    importer: Importer,
-    conditions: readonly string[]
-): Error {
-    if (conditions.includes('require')) {
-        return Object.assign(
-            new Error(
-                `Cannot find module '${specifier}'\nRequire stack:\n- ${importer.path}`
-            ),
-            { code: 'MODULE_NOT_FOUND', requireStack: [importer.path] }
-        );
-    }
-
-    return Object.assign(
-        new Error(
-            `Cannot find package '${specifier}' imported from ${importer.path}`
-        ),
-        { code: 'ERR_MODULE_NOT_FOUND' }
-    );
-}
-
-/**
- * Node's error for `pkg/` where the package has `exports`, whose keys can't
- * export the subpath `./`
- */
-function notExportedError(directory: string, importer: Importer): Error {
-    return Object.assign(
-        new Error(
-            `Package subpath './' is not defined by "exports" in ${directory}/package.json imported from ${importer.path}`
-        ),
-        { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }
-    );
-}
-
-/**
  * Node's error for an import of a directory. Its `url` is what
  * `import.meta.resolve()` gives, as Node's error does.
  */
@@ -250,17 +200,6 @@ function directoryImportError(url: string, importer: Importer): Error {
         ),
         { code: 'ERR_UNSUPPORTED_DIR_IMPORT', url }
     );
-}
-
-function getResolveExports(): ResolveExports {
-    if (!resolveExports) {
-        throw new Error(
-            "@snovader/node-hooks/package-map needs its peer dependency 'resolve-pkg-maps' to resolve packages' exports",
-            { cause: resolvePkgMapsError }
-        );
-    }
-
-    return resolveExports;
 }
 
 /**

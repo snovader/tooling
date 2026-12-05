@@ -1,16 +1,18 @@
 import fs from 'node:fs';
 import module, {
-    createRequire,
     isBuiltin,
     type LoadHookSync,
     type ModuleFormat,
     type ResolveHookSync
 } from 'node:module';
 import process from 'node:process';
-import type * as ResolvePkgMaps from 'resolve-pkg-maps';
+import { resolveImports, type ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
+    exportsSubpath,
     getFileFormat,
+    moduleNotFoundError,
+    packageJsonPath,
     parsePackageRequest,
     readPackage,
     readPackageScope,
@@ -124,14 +126,14 @@ function resolveRequest(
         return;
     }
 
-    if (pkg.exports) {
-        const { resolveExports } = loadResolvePkgMaps();
+    if (pkg.exports != null) {
+        // Node's errors for require() don't name the importer
         return resolvePackageExports(
             pkg.exports,
             unqualified,
-            subpath,
+            exportsSubpath(specifier, subpath),
             conditions,
-            resolveExports
+            conditions.includes('require') ? undefined : importingModule(issuer)
         );
     }
 
@@ -142,6 +144,10 @@ function resolveRequest(
 
     const url = new URL(resolvedImport, pathToFileUrl(`${unqualified}/`));
     return url.href;
+}
+
+function importingModule(issuer: string): ImportingModule {
+    return { path: fileUrlToPath(issuer), url: issuer };
 }
 
 function tryResolveToUnqualified(
@@ -175,9 +181,19 @@ function resolvePrivateRequest(
         return;
     }
 
-    const { resolveImports } = loadResolvePkgMaps();
-    const [resolvedImport] = resolveImports(pkg.imports, specifier, conditions);
-    if (!resolvedImport || isBuiltin(resolvedImport)) {
+    const importer = importingModule(issuer);
+    const resolvedImport = resolveImports(pkg.imports, specifier, {
+        conditions,
+        packageJsonPath: packageJsonPath(pkg.directory),
+        importer
+    });
+
+    // An empty target names no package, which Node can't find
+    if (!resolvedImport) {
+        throw moduleNotFoundError(specifier, importer.path, conditions);
+    }
+
+    if (isBuiltin(resolvedImport)) {
         return;
     }
 
@@ -232,33 +248,4 @@ function resolveWithExtension(urlString: string): string | undefined {
             return pathToFileUrl(maybeFilePath);
         }
     }
-}
-
-let resolvePkgMaps: typeof ResolvePkgMaps | undefined;
-
-/**
- * Loads the optional peer dependency resolve-pkg-maps. It's resolved through
- * PnP's API and required by path, since requiring it by name would run these
- * hooks, which need it to resolve a package name.
- */
-function loadResolvePkgMaps(): typeof ResolvePkgMaps {
-    if (resolvePkgMaps) {
-        return resolvePkgMaps;
-    }
-
-    const resolved = tryResolveToUnqualified(
-        'resolve-pkg-maps',
-        'resolve-pkg-maps',
-        import.meta.url
-    );
-    if (!resolved) {
-        throw new Error(
-            "@snovader/node-hooks/pnp needs its peer dependency 'resolve-pkg-maps' to resolve packages' exports and imports"
-        );
-    }
-
-    const require = createRequire(import.meta.url);
-    resolvePkgMaps = require(resolved) as typeof ResolvePkgMaps;
-
-    return resolvePkgMaps;
 }
