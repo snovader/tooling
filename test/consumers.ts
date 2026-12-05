@@ -13,24 +13,20 @@ export const ROOT = join(import.meta.dirname, '..');
 export const YARN = join(ROOT, '.yarn/releases/yarn-4.18.1.cjs');
 
 export interface Options {
-    readonly cwd: string;
-    readonly input?: string;
+    cwd: string;
+    input?: string;
     /** The whole environment, as spawnSync takes it: process.env by default */
-    readonly env?: NodeJS.ProcessEnv;
+    env?: NodeJS.ProcessEnv;
 }
 
 export interface Result {
-    readonly status: number | null;
-    readonly stdout: string;
-    readonly stderr: string;
+    status: number | null;
+    stdout: string;
+    stderr: string;
 }
 
 /** Runs a command to its end, which a test expects to finish on its own */
-export function run(
-    command: string,
-    args: readonly string[],
-    options: Options
-): Result {
+export function run(command: string, args: string[], options: Options): Result {
     const result = spawnSync(command, args, {
         cwd: options.cwd,
         encoding: 'utf8',
@@ -46,7 +42,7 @@ export function run(
 /** Runs a command that has to succeed, and returns what it prints */
 export function succeed(
     command: string,
-    args: readonly string[],
+    args: string[],
     options: Options
 ): string {
     const result = run(command, args, options);
@@ -86,7 +82,7 @@ export function pack(workspace: string, sandbox: string): string {
  */
 export function installNodeModules(
     directory: string,
-    packages: readonly string[]
+    packages: string[]
 ): void {
     mkdirSync(directory);
     writeJson(join(directory, 'package.json'), {
@@ -111,8 +107,8 @@ export function installNodeModules(
 /** Creates a project that installs its dependencies with Yarn Plug'n'Play */
 export function installPnp(
     directory: string,
-    manifest: Readonly<Record<string, unknown>>,
-    settings: readonly string[] = []
+    manifest: Record<string, unknown>,
+    settings: string[] = []
 ): void {
     mkdirSync(directory);
     writeJson(join(directory, 'package.json'), {

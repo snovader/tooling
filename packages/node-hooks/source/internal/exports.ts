@@ -11,14 +11,14 @@
 export type ExportsTarget =
     | string
     | null
-    | readonly ExportsTarget[]
-    | { readonly [condition: string]: ExportsTarget };
+    | ExportsTarget[]
+    | { [condition: string]: ExportsTarget };
 
 /** The `exports` of a package.json: a target, or targets by subpath */
 export type PackageExports = ExportsTarget;
 
 /** The `imports` of a package.json: targets by specifier, such as `#name` */
-export type PackageImports = Readonly<Record<string, ExportsTarget>>;
+export type PackageImports = Record<string, ExportsTarget>;
 
 /**
  * The module that imports a package, as Node's errors name it, by its path and
@@ -27,18 +27,18 @@ export type PackageImports = Readonly<Record<string, ExportsTarget>>;
  * directory for an entry point, where Node's errors name no importer.
  */
 export interface ImportingModule {
-    readonly path: string;
-    readonly url: string;
+    path: string;
+    url: string;
 }
 
 /** What a resolution needs besides the field, and what its errors name */
 export interface PackageResolveContext {
     /** The conditions that select a target, such as `import` and `node` */
-    readonly conditions: readonly string[];
+    conditions: string[];
     /** The path of the package.json whose field resolves */
-    readonly packageJsonPath: string;
+    packageJsonPath: string;
     /** The importing module, where Node's errors name it */
-    readonly importer?: ImportingModule;
+    importer?: ImportingModule;
 }
 
 type Field = 'exports' | 'imports';
@@ -52,16 +52,16 @@ type PackageErrorCode =
 
 /** The key of a field that a request matches */
 interface KeyMatch {
-    readonly key: string;
+    key: string;
     /** The text that the `*` of a pattern stands for, which isn't empty */
-    readonly substitution?: string;
+    substitution?: string;
 }
 
 /** A matched key's target as it resolves, through lists and conditions */
 interface TargetResolution {
-    readonly field: Field;
-    readonly match: KeyMatch;
-    readonly context: PackageResolveContext;
+    field: Field;
+    match: KeyMatch;
+    context: PackageResolveContext;
 }
 
 /**
@@ -174,7 +174,7 @@ export function pathNotExportedError(
 function exportsBySubpath(
     exports: PackageExports,
     context: PackageResolveContext
-): Readonly<Record<string, unknown>> {
+): Record<string, unknown> {
     if (typeof exports === 'string' || Array.isArray(exports)) {
         return { '.': exports };
     }
@@ -183,11 +183,8 @@ function exportsBySubpath(
         return {};
     }
 
-    // Array.isArray doesn't narrow a readonly array out of the union
-    const targets = exports as Readonly<Record<string, ExportsTarget>>;
-
     let hasSubpaths: boolean | undefined;
-    for (const key of Object.keys(targets)) {
+    for (const key of Object.keys(exports)) {
         const isSubpath = key[0] === '.';
         if (hasSubpaths == null) {
             hasSubpaths = isSubpath;
@@ -199,7 +196,7 @@ function exportsBySubpath(
         }
     }
 
-    return hasSubpaths === false ? { '.': targets } : targets;
+    return hasSubpaths === false ? { '.': exports } : exports;
 }
 
 /**
@@ -207,7 +204,7 @@ function exportsBySubpath(
  * `*` or ends with `/`, or else the most specific pattern
  */
 function findKeyMatch(
-    targets: Readonly<Record<string, unknown>>,
+    targets: Record<string, unknown>,
     request: string
 ): KeyMatch | undefined {
     if (
@@ -227,7 +224,7 @@ function findKeyMatch(
  * `./features/*.js` and `./features/*` do
  */
 function findPatternMatch(
-    keys: readonly string[],
+    keys: string[],
     request: string
 ): KeyMatch | undefined {
     let bestMatch: KeyMatch | undefined;
@@ -305,10 +302,7 @@ function resolveTarget(
     }
 
     if (typeof target === 'object') {
-        return resolveConditions(
-            target as Readonly<Record<string, unknown>>,
-            resolution
-        );
+        return resolveConditions(target as Record<string, unknown>, resolution);
     }
 
     throw invalidTargetError(target, resolution);
@@ -321,7 +315,7 @@ function resolveTarget(
  * came after it.
  */
 function resolveTargetList(
-    targets: readonly unknown[],
+    targets: unknown[],
     resolution: TargetResolution
 ): TargetResult {
     if (targets.length === 0) {
@@ -366,7 +360,7 @@ function resolveTargetList(
  * and null stops at its own.
  */
 function resolveConditions(
-    conditions: Readonly<Record<string, unknown>>,
+    conditions: Record<string, unknown>,
     resolution: TargetResolution
 ): TargetResult {
     const keys = Object.keys(conditions);

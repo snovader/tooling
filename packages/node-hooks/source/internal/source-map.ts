@@ -3,16 +3,16 @@ import { Buffer } from 'node:buffer';
 /** A source map as the hooks write it, with the fields that Node reads */
 export interface SourceMapJson {
     version: number;
-    sources: ReadonlyArray<string | null | undefined>;
+    sources: Array<string | null | undefined>;
     mappings: string;
-    names?: readonly string[];
+    names?: string[];
     sourceRoot?: string;
-    sourcesContent?: ReadonlyArray<string | null | undefined>;
+    sourcesContent?: Array<string | null | undefined>;
 }
 
 /** The fields of a map of one module that remapping reads */
 interface ModuleSourceMap {
-    sources: ReadonlyArray<string | null>;
+    sources: Array<string | null>;
     mappings: string;
     sourceRoot?: string;
 }
@@ -25,7 +25,7 @@ interface Section {
 
 /** A map of a module in sections, each of which maps a part of it */
 interface IndexSourceMap {
-    sections: readonly Section[];
+    sections: Section[];
 }
 
 /** A source map that a hook before this one wrote */
@@ -48,7 +48,7 @@ type Lines = number[][];
 /** Where each segment of a map is, and the sources that it maps to */
 interface MapIndex {
     lines: Lines;
-    sources: ReadonlyArray<string | null>;
+    sources: Array<string | null>;
 }
 
 /**
@@ -396,7 +396,7 @@ function base64Value(code: number): number {
  * The offset in a line's segments of the last segment at or before the
  * column, or -1, by a binary search of the segments, which are in order
  */
-function findSegment(segments: readonly number[], column: number): number {
+function findSegment(segments: number[], column: number): number {
     let low = 0;
     let high = segments.length / 4 - 1;
     let found = -1;
@@ -419,7 +419,7 @@ function findSegment(segments: readonly number[], column: number): number {
  * and the sources that they map to, in the order that they first appear
  */
 class MappingsWriter {
-    readonly #inputSources: ReadonlyArray<string | null>;
+    readonly #inputSources: Array<string | null>;
     /** The index of each input source among the sources, or -1 */
     readonly #sourceIndices: Int32Array;
     readonly #sources: Array<string | null> = [];
@@ -430,7 +430,7 @@ class MappingsWriter {
     #originalLine = 0;
     #originalColumn = 0;
 
-    constructor(inputSources: ReadonlyArray<string | null>) {
+    constructor(inputSources: Array<string | null>) {
         this.#inputSources = inputSources;
         this.#sourceIndices = new Int32Array(inputSources.length).fill(-1);
     }
@@ -439,7 +439,7 @@ class MappingsWriter {
     add(
         line: number,
         column: number,
-        segments: readonly number[],
+        segments: number[],
         offset: number
     ): void {
         this.#moveToLine(line);

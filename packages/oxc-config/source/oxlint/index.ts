@@ -100,7 +100,15 @@ const config = {
         'typescript/no-import-type-side-effects': 'error',
         'typescript/no-inferrable-types': 'error',
         'typescript/no-explicit-any': 'error',
+        // `readonly` marks a class field that isn't reassigned, as
+        // `prefer-readonly` asks, and an exported constant, which importers
+        // share. A member of an interface or a type literal is left without
+        // it, as TypeScript ignores it when a value is assigned. Readonly
+        // arrays, tuples, maps, and sets are left out of parameters, returns,
+        // and other types, because TypeScript does check those, so that a
+        // readonly type spreads to every function that a value is passed to.
         'typescript/prefer-readonly': 'error',
+        'snovader/no-readonly-types': 'error',
         'typescript/consistent-generic-constructors': 'error',
         'typescript/consistent-indexed-object-style': 'error',
         // An empty interface that extends one type merges it into a

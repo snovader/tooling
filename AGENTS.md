@@ -9,7 +9,8 @@ intent, not a requirement to preserve every detail.
 - Give each function, class, and module a clear scope of responsibility. For
   example, in `@snovader/oxc-config`, `oxfmt.ts` holds the formatting,
   `oxlint/index.ts` the base rules, `vitest.ts`, `hypotes.ts`, and `preact.ts`
-  the rules of their presets, and `oxlint/plugin.ts` the package's own rule. In
+  the rules of their presets, and `oxlint/plugin.ts` the package's own rules,
+  `snovader/sort-named-imports` and `snovader/no-readonly-types`. In
   `@snovader/node-hooks`, `typescript.ts` strips types, `bytes.ts` loads bytes,
   `cache.ts` caches resolutions, `pnp.ts` resolves through Yarn PnP,
   `package-map.ts` resolves through a package map, and `internal/` holds what
@@ -84,9 +85,15 @@ intent, not a requirement to preserve every detail.
 ## Encapsulation and API design
 
 - Prefer private fields and method-style accessors, especially when access
-  performs computation, validation, caching, or other logic. Use `readonly`
-  where the field should not be reassigned. This preference can evolve when
-  language features offer a compelling improvement.
+  performs computation, validation, caching, or other logic. This preference can
+  evolve when language features offer a compelling improvement.
+- Use `readonly` on class fields that aren't reassigned, and in the types of
+  exported constants, which importers share. Leave it off interface and type
+  members, parameters, return types, and a class field's type:
+  `snovader/no-readonly-types` reports it there. A readonly array spreads to
+  every function that the value is passed to, and a member's modifier enforces
+  nothing when a value is assigned. Take a library's readonly type by reference,
+  or copy the value at the boundary.
 - Make construction and conversion intentional, using named factories or
   conversion methods where they clarify semantics.
 - Make call sites understandable. Use options objects for related configuration.
@@ -169,7 +176,8 @@ intent, not a requirement to preserve every detail.
   except `require-mock-type-parameters`. oxlint's rule also asks for type
   arguments on `vi.fn(implementation)`, so the Vitest preset turns it off.
   `snovader/sort-named-imports` is the rule that hypotes and tafla had in their
-  own plugins, with the same message and fix.
+  own plugins, with the same message and fix. `snovader/no-readonly-types` keeps
+  `readonly` to class fields and exported constants in all of them.
 - When one of them changes a rule that the package shares, compare the three
   configurations again, on their default branches. Change the base or the
   preset, its comment, and its tests in the same change, and release it as the

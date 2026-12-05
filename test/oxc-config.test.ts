@@ -19,10 +19,12 @@ import {
 } from './consumers.ts';
 
 type Rule = Parameters<RuleTester['run']>[1];
+type TestCases = Parameters<RuleTester['run']>[2];
+type ErrorEntry = Exclude<TestCases['invalid'][number]['errors'], number>[number];
 
 interface Diagnostic {
-    readonly code?: string;
-    readonly message: string;
+    code?: string;
+    message: string;
 }
 
 const OXFMT = join(ROOT, 'node_modules/oxfmt/bin/oxfmt');
@@ -82,12 +84,12 @@ function formatWith(config: string, filename: string, source: string): string {
 }
 
 /** A file's text, of lines that each end in a line feed */
-function lines(...text: readonly string[]): string {
+function lines(...text: string[]): string {
     return `${text.join('\n')}\n`;
 }
 
 /** Writes an `oxlint.config.ts` that extends the base and the named presets */
-function configureOxlint(directory: string, presets: readonly string[] = []): void {
+function configureOxlint(directory: string, presets: string[] = []): void {
     const modules = ['oxlint', ...presets.map(preset => `oxlint/${preset}`)];
     const imports = modules.map(
         (module, i) => `import config${i} from '@snovader/oxc-config/${module}';\n`
@@ -102,10 +104,10 @@ function configureOxlint(directory: string, presets: readonly string[] = []): vo
 /** Lints a file in a consumer, and returns oxlint's diagnostics */
 function lintIn(
     options: Options,
-    command: readonly string[],
+    command: string[],
     filename: string,
     source: string,
-    args: readonly string[] = []
+    args: string[] = []
 ): Diagnostic[] {
     writeFileSync(join(options.cwd, filename), source);
     const result = run(
@@ -120,16 +122,16 @@ function lintIn(
     return (JSON.parse(result.stdout) as { diagnostics: Diagnostic[] }).diagnostics;
 }
 
-function lint(filename: string, source: string, args: readonly string[] = []): Diagnostic[] {
+function lint(filename: string, source: string, args: string[] = []): Diagnostic[] {
     return lintIn(consumerOptions, [process.execPath, OXLINT], filename, source, args);
 }
 
 /** The rules that reported each diagnostic */
-function codes(diagnostics: readonly Diagnostic[]): string[] {
+function codes(diagnostics: Diagnostic[]): string[] {
     return diagnostics.map(diagnostic => diagnostic.code ?? diagnostic.message);
 }
 
-function codesOf(diagnostics: readonly Diagnostic[], code: string): string[] {
+function codesOf(diagnostics: Diagnostic[], code: string): string[] {
     return codes(diagnostics).filter(found => found === code);
 }
 
@@ -356,7 +358,7 @@ describe('packed oxlint base configuration', () => {
     it('accepts readonly, nested, generic, and heritage array types', () => {
         const diagnostics = lint(
             'example.ts',
-            'export type Names = readonly string[];\nexport type Matrix = number[][];\nexport type Pairs = ReadonlyArray<[string, number]>;\nexport interface NamesList extends Array<string> {\n    readonly label: string;\n}\n'
+            'export const NAMES: readonly string[] = [];\nexport type Matrix = number[][];\nexport const PAIRS: ReadonlyArray<[string, number]> = [];\nexport interface NamesList extends Array<string> {\n    label: string;\n}\n'
         );
         assert.deepEqual(codesOf(diagnostics, 'typescript(array-type)'), []);
     });
@@ -395,7 +397,7 @@ describe('packed oxlint base configuration', () => {
     it('accepts an empty interface that extends one type, to merge it into a declaration', () => {
         const diagnostics = lint(
             'example.ts',
-            "export interface Shape<T> {\n    readonly value: T;\n}\n\ndeclare global {\n    interface Registry extends Shape<string> {}\n}\n\ndeclare module './shapes.ts' {\n    interface Square<T> extends Shape<T> {}\n}\n"
+            "export interface Shape<T> {\n    value: T;\n}\n\ndeclare global {\n    interface Registry extends Shape<string> {}\n}\n\ndeclare module './shapes.ts' {\n    interface Square<T> extends Shape<T> {}\n}\n"
         );
         assert.deepEqual(codesOf(diagnostics, 'typescript(no-empty-interface)'), []);
     });
@@ -426,10 +428,48 @@ describe('packed oxlint base configuration', () => {
         );
     });
 
+    it('removes readonly from members with --fix, and from array types with --fix-suggestions', () => {
+        const source = lines(
+            'export interface Shape {',
+            '    readonly sides: readonly number[];',
+            '}',
+            '',
+            'export const SHAPES: readonly Shape[] = [];',
+            '',
+            'export function perimeter(sides: readonly number[]): number {',
+            '    return sides.length;',
+            '}'
+        );
+        const diagnostics = lint('example.ts', source);
+        assert.equal(codesOf(diagnostics, 'snovader(no-readonly-types)').length, 3);
+
+        lint('example.ts', source, ['--fix']);
+        assert.equal(
+            readFileSync(join(consumer, 'example.ts'), 'utf8'),
+            source.replace('    readonly sides', '    sides')
+        );
+
+        lint('example.ts', source, ['--fix-suggestions']);
+        assert.equal(
+            readFileSync(join(consumer, 'example.ts'), 'utf8'),
+            lines(
+                'export interface Shape {',
+                '    sides: number[];',
+                '}',
+                '',
+                'export const SHAPES: readonly Shape[] = [];',
+                '',
+                'export function perimeter(sides: number[]): number {',
+                '    return sides.length;',
+                '}'
+            )
+        );
+    });
+
     it('reports and merges a type import beside a value import from the same module', () => {
         writeFileSync(
             join(consumer, 'shapes.ts'),
-            'export const unit = 1;\nexport interface Shape {\n    readonly width: number;\n}\n'
+            'export const unit = 1;\nexport interface Shape {\n    width: number;\n}\n'
         );
         const diagnostics = lint(
             'example.ts',
@@ -518,7 +558,7 @@ describe('packed oxlint base configuration', () => {
             reportedBy(
                 'typescript',
                 'example.ts',
-                "export function describe(\n    name: string | undefined,\n    count: number | null,\n    enabled?: boolean\n): string {\n    const parsed: { readonly label?: string } = JSON.parse('{}');\n    if (!name || !count || !enabled || !JSON.parse('0')) {\n        return 'none';\n    }\n\n    return parsed.label ? name : 'unlabelled';\n}\n"
+                "export function describe(\n    name: string | undefined,\n    count: number | null,\n    enabled?: boolean\n): string {\n    const parsed: { label?: string } = JSON.parse('{}');\n    if (!name || !count || !enabled || !JSON.parse('0')) {\n        return 'none';\n    }\n\n    return parsed.label ? name : 'unlabelled';\n}\n"
             ).filter(code => code !== 'typescript(no-unsafe-assignment)'),
             []
         );
@@ -526,7 +566,7 @@ describe('packed oxlint base configuration', () => {
             reportedBy(
                 'typescript',
                 'example.ts',
-                "export function describe(options: { readonly name: string }): string {\n    return options ? options.name : 'none';\n}\n"
+                "export function describe(options: { name: string }): string {\n    return options ? options.name : 'none';\n}\n"
             ),
             ['typescript(strict-boolean-expressions)']
         );
@@ -548,7 +588,7 @@ describe('packed oxlint base configuration', () => {
             reportedBy(
                 'unicorn',
                 'example.ts',
-                'export function sorted(values: Iterable<number>): Float64Array {\n    return Float64Array.from(values).sort();\n}\n\nexport function reversed(values: readonly string[]): string[] {\n    return [...values].reverse();\n}\n\nexport function squares(length: number): number[] {\n    const result = new Array<number>(length);\n    for (let i = 0; i < length; i++) {\n        result[i] = i * i;\n    }\n\n    return result;\n}\n'
+                'export function sorted(values: Iterable<number>): Float64Array {\n    return Float64Array.from(values).sort();\n}\n\nexport function reversed(values: string[]): string[] {\n    return [...values].reverse();\n}\n\nexport function squares(length: number): number[] {\n    const result = new Array<number>(length);\n    for (let i = 0; i < length; i++) {\n        result[i] = i * i;\n    }\n\n    return result;\n}\n'
             ),
             []
         );
@@ -559,7 +599,7 @@ describe('packed oxlint base configuration', () => {
             reportedBy(
                 'unicorn',
                 'example.ts',
-                'export function last(values: readonly number[]): number {\n    return values[values.length - 1];\n}\n\nexport function unit(text: string, index: number): number {\n    return text.charCodeAt(index);\n}\n\nexport function letter(unit: number): string {\n    return String.fromCharCode(unit);\n}\n\nexport function toInt32(value: number): number {\n    return value | 0;\n}\n'
+                'export function last(values: number[]): number {\n    return values[values.length - 1];\n}\n\nexport function unit(text: string, index: number): number {\n    return text.charCodeAt(index);\n}\n\nexport function letter(unit: number): string {\n    return String.fromCharCode(unit);\n}\n\nexport function toInt32(value: number): number {\n    return value | 0;\n}\n'
             ),
             []
         );
@@ -581,7 +621,7 @@ describe('packed oxlint base configuration', () => {
             reportedBy(
                 'eslint',
                 'example.ts',
-                'export async function runInOrder(\n    steps: ReadonlyArray<() => Promise<void>>\n): Promise<void> {\n    for (const step of steps) {\n        await step();\n    }\n}\n'
+                'export async function runInOrder(\n    steps: Array<() => Promise<void>>\n): Promise<void> {\n    for (const step of steps) {\n        await step();\n    }\n}\n'
             ),
             []
         );
@@ -681,6 +721,260 @@ tester.run('sort-named-imports', plugin.default.rules['sort-named-imports'], {
     ]
 });
 
+/** A reported readonly type, with the suggestion that replaces it */
+function readonlyType(output: string): ErrorEntry {
+    return { messageId: 'type', suggestions: [{ messageId: 'replace', output }] };
+}
+
+/** A reported mapped type's `readonly`, with the suggestion that removes it */
+function readonlyMapping(output: string): ErrorEntry {
+    return { messageId: 'mapped', suggestions: [{ messageId: 'remove', output }] };
+}
+
+tester.run('no-readonly-types', plugin.default.rules['no-readonly-types'], {
+    valid: [
+        {
+            name: 'class fields, private, static, and declared',
+            code: 'class Counter {\n    readonly step = 1;\n    static readonly LIMIT = 10;\n    readonly #start = 0;\n    declare readonly label: string;\n}'
+        },
+        {
+            name: 'constructor parameter properties',
+            code: 'class Point {\n    constructor(private readonly x: number) {}\n}'
+        },
+        {
+            name: 'the annotation of an exported constant',
+            code: "export const FLAGS: readonly string[] = ['a'];\nexport const TABLE: Readonly<Record<string, number>> = { a: 1 };\nexport const LIMITS: { readonly max: number } = { max: 1 };\nexport const KEYS: ReadonlySet<string> = new Set();"
+        },
+        {
+            name: 'an ambient exported constant',
+            code: 'export declare const NAMES: ReadonlyArray<string>;'
+        },
+        {
+            name: 'a constant exported by name, or by default',
+            code: "const COLORS: readonly string[] = ['red'];\nconst SIZES: readonly number[] = [1];\nexport { COLORS };\nexport default SIZES;"
+        },
+        {
+            name: 'the type that an exported constant satisfies',
+            code: 'export const SIZES = [1, 2] as const satisfies readonly number[];'
+        },
+        {
+            name: 'as const, exported or not',
+            code: "const NAMES = ['a', 'b'] as const;\nexport const SIZES = [1, 2] as const;"
+        },
+        {
+            name: 'a readonly type taken by reference',
+            code: 'declare function f(values: string[]): void;\nexport function g(values: Parameters<typeof f>[0]): void {}'
+        },
+        {
+            name: 'a mapped type that removes readonly',
+            code: 'type Mutable<T> = { -readonly [K in keyof T]: T[K] };'
+        },
+        {
+            name: 'a member named readonly',
+            code: 'interface Options {\n    readonly?: boolean;\n}'
+        },
+        {
+            name: 'a member of type unique symbol, which TypeScript requires to be readonly',
+            code: 'interface Brand {\n    readonly tag: unique symbol;\n}'
+        },
+        {
+            name: "a class's index signature, which is one of its fields",
+            code: 'class Bag {\n    readonly [key: string]: number;\n}'
+        },
+        {
+            name: 'the type that an exported constant is asserted as',
+            code: "export const CAST = ['a'] as readonly string[];\nexport const BRACKETED = <readonly string[]>['a'];"
+        }
+    ],
+    invalid: [
+        {
+            name: 'the member of an interface, which --fix removes',
+            code: 'interface Shape {\n    readonly width: number;\n}',
+            output: 'interface Shape {\n    width: number;\n}',
+            errors: [{ messageId: 'member' }]
+        },
+        {
+            name: 'the member of a type literal in a parameter',
+            code: 'export function area(shape: { readonly width: number }): number {\n    return shape.width;\n}',
+            output: 'export function area(shape: { width: number }): number {\n    return shape.width;\n}',
+            errors: [{ messageId: 'member' }]
+        },
+        {
+            name: 'an index signature',
+            code: 'type Table = { readonly [key: string]: number };',
+            output: 'type Table = { [key: string]: number };',
+            errors: [{ messageId: 'member' }]
+        },
+        {
+            name: 'a member named readonly',
+            code: 'interface Options {\n    readonly readonly: boolean;\n}',
+            output: 'interface Options {\n    readonly: boolean;\n}',
+            errors: [{ messageId: 'member' }]
+        },
+        {
+            name: 'a readonly array in an exported function, which only a suggestion removes',
+            code: 'export function sum(values: readonly number[]): number {\n    return values.length;\n}',
+            output: null,
+            errors: [
+                readonlyType(
+                    'export function sum(values: number[]): number {\n    return values.length;\n}'
+                )
+            ]
+        },
+        {
+            name: 'a readonly tuple',
+            code: 'type Pair = readonly [string, number];',
+            errors: [readonlyType('type Pair = [string, number];')]
+        },
+        {
+            name: 'Readonly in a return type',
+            code: 'declare function load(): Readonly<Record<string, number>>;',
+            errors: [readonlyType('declare function load(): Record<string, number>;')]
+        },
+        {
+            name: 'Readonly of a union in an array type, which keeps parentheses',
+            code: 'type List = Readonly<string | number>[];',
+            errors: [readonlyType('type List = (string | number)[];')]
+        },
+        {
+            name: 'ReadonlyArray, as typescript/array-type writes the array',
+            code: 'type Names = ReadonlyArray<string>;\ntype Rows = ReadonlyArray<string | number>;',
+            errors: [
+                readonlyType('type Names = string[];\ntype Rows = ReadonlyArray<string | number>;'),
+                readonlyType(
+                    'type Names = ReadonlyArray<string>;\ntype Rows = Array<string | number>;'
+                )
+            ]
+        },
+        {
+            name: 'ReadonlyMap and ReadonlySet',
+            code: 'type Cache = ReadonlyMap<string, number>;\ntype Keys = ReadonlySet<string>;',
+            errors: [
+                readonlyType('type Cache = Map<string, number>;\ntype Keys = ReadonlySet<string>;'),
+                readonlyType('type Cache = ReadonlyMap<string, number>;\ntype Keys = Set<string>;')
+            ]
+        },
+        {
+            name: "a class field's type, but not its modifier",
+            code: 'class List {\n    private readonly items: readonly string[] = [];\n}',
+            errors: [readonlyType('class List {\n    private readonly items: string[] = [];\n}')]
+        },
+        {
+            name: 'each readonly type of a nested one',
+            code: 'type Table = Readonly<Record<string, readonly string[]>>;',
+            errors: [
+                readonlyType('type Table = Record<string, readonly string[]>;'),
+                readonlyType('type Table = Readonly<Record<string, string[]>>;')
+            ]
+        },
+        {
+            name: 'a constant that is not exported, even at module level',
+            code: 'const FLAGS: readonly string[] = [];',
+            errors: [readonlyType('const FLAGS: string[] = [];')]
+        },
+        {
+            name: 'a constant in a function, though its name is exported',
+            code: 'export function f(): void {\n    const NAMES: readonly string[] = [];\n}\nexport const NAMES = 1;',
+            errors: [
+                readonlyType(
+                    'export function f(): void {\n    const NAMES: string[] = [];\n}\nexport const NAMES = 1;'
+                )
+            ]
+        },
+        {
+            name: 'an exported variable that is not constant',
+            code: 'export let names: readonly string[] = [];\nlet sizes: readonly number[] = [];\nexport { sizes };',
+            errors: [
+                readonlyType(
+                    'export let names: string[] = [];\nlet sizes: readonly number[] = [];\nexport { sizes };'
+                ),
+                readonlyType(
+                    'export let names: readonly string[] = [];\nlet sizes: number[] = [];\nexport { sizes };'
+                )
+            ]
+        },
+        {
+            name: "the parameters of a function in an exported constant's value",
+            code: 'export const sum = (values: readonly number[]): number => values.length;',
+            errors: [
+                readonlyType('export const sum = (values: number[]): number => values.length;')
+            ]
+        },
+        {
+            name: "the parameters and returns of a function type in an exported constant's annotation",
+            code: 'export const copy: (values: readonly number[]) => readonly number[] = values => values;',
+            errors: [
+                readonlyType(
+                    'export const copy: (values: number[]) => readonly number[] = values => values;'
+                ),
+                readonlyType(
+                    'export const copy: (values: readonly number[]) => number[] = values => values;'
+                )
+            ]
+        },
+        {
+            name: 'the type that a constant that is not exported satisfies',
+            code: 'const SIZES = [1, 2] as const satisfies readonly number[];',
+            errors: [readonlyType('const SIZES = [1, 2] as const satisfies number[];')]
+        },
+        {
+            name: 'the type that a constant that is not exported is asserted as',
+            code: "const CAST = ['a'] as readonly string[];",
+            errors: [readonlyType("const CAST = ['a'] as string[];")]
+        },
+        {
+            name: 'an assertion that is not the whole value of an exported constant',
+            code: "export const NAMES = { list: ['a'] as readonly string[] };",
+            errors: [readonlyType("export const NAMES = { list: ['a'] as string[] };")]
+        },
+        {
+            name: 'heritage clauses, without a suggestion',
+            code: 'interface Names extends ReadonlyArray<string> {}\nabstract class Keys implements ReadonlySet<string> {}',
+            errors: [
+                { messageId: 'type', suggestions: null },
+                { messageId: 'type', suggestions: null }
+            ]
+        },
+        {
+            name: 'Readonly of a conditional type as the checked type of another, which keeps parentheses',
+            code: 'type Check<T> = Readonly<T extends string ? { a: 1 } : { b: 2 }> extends { a: 1 } ? 1 : 2;',
+            errors: [
+                readonlyType(
+                    'type Check<T> = (T extends string ? { a: 1 } : { b: 2 }) extends { a: 1 } ? 1 : 2;'
+                )
+            ]
+        },
+        {
+            name: 'Readonly of a function type as the type that a conditional type extends, which keeps parentheses',
+            code: 'type Callable<T> = T extends Readonly<() => void> ? 1 : 2;',
+            errors: [readonlyType('type Callable<T> = T extends (() => void) ? 1 : 2;')]
+        },
+        {
+            name: 'Readonly of a function type in a branch of a conditional type',
+            code: 'type Handler<T> = T extends string ? Readonly<() => void> : never;',
+            errors: [readonlyType('type Handler<T> = T extends string ? () => void : never;')]
+        },
+        {
+            name: 'Readonly of a union as an optional element of a tuple, which keeps parentheses',
+            code: 'type Pair = [Readonly<string | number>?];',
+            errors: [readonlyType('type Pair = [(string | number)?];')]
+        },
+        {
+            name: 'a mapped type that adds readonly',
+            code: 'type Frozen<T> = { readonly [K in keyof T]: T[K] };\ntype Sealed<T> = { +readonly [K in keyof T]: T[K] };',
+            output: null,
+            errors: [
+                readonlyMapping(
+                    'type Frozen<T> = { [K in keyof T]: T[K] };\ntype Sealed<T> = { +readonly [K in keyof T]: T[K] };'
+                ),
+                readonlyMapping(
+                    'type Frozen<T> = { readonly [K in keyof T]: T[K] };\ntype Sealed<T> = { [K in keyof T]: T[K] };'
+                )
+            ]
+        }
+    ]
+});
+
 test('the packed plugin names its rules after the package', () => {
     assert.equal(plugin.default.meta.name, 'snovader');
 });
@@ -728,7 +1022,7 @@ describe('packed oxlint presets', () => {
         configureOxlint(consumer, ['preact']);
         const diagnostics = lint(
             'example.tsx',
-            "import { useEffect, useState } from 'preact/hooks';\n\nexport function Items(props: { readonly items: readonly string[]; readonly open: boolean }): unknown {\n    if (props.open) {\n        useState(0);\n    }\n    const [count] = useState(0);\n    useEffect(() => {\n        console.log(count);\n    }, []);\n\n    return (\n        <ul>\n            {props.items.map(item => (\n                <li>{item}</li>\n            ))}\n            <li></li>\n        </ul>\n    );\n}\n"
+            "import { useEffect, useState } from 'preact/hooks';\n\nexport function Items(props: { items: string[]; open: boolean }): unknown {\n    if (props.open) {\n        useState(0);\n    }\n    const [count] = useState(0);\n    useEffect(() => {\n        console.log(count);\n    }, []);\n\n    return (\n        <ul>\n            {props.items.map(item => (\n                <li>{item}</li>\n            ))}\n            <li></li>\n        </ul>\n    );\n}\n"
         );
         const found = codes(diagnostics).filter(code => code.startsWith('react'));
         // React's own rule for hooks reports a conditional call too
