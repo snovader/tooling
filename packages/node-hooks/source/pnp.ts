@@ -9,7 +9,9 @@ import process from 'node:process';
 import { resolveImports, type ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
+    exportsSubpath,
     getFileFormat,
+    moduleNotFoundError,
     packageJsonPath,
     parsePackageRequest,
     readPackage,
@@ -129,7 +131,7 @@ function resolveRequest(
         return resolvePackageExports(
             pkg.exports,
             unqualified,
-            subpath,
+            exportsSubpath(specifier, subpath),
             conditions,
             conditions.includes('require') ? undefined : importingModule(issuer)
         );
@@ -179,11 +181,18 @@ function resolvePrivateRequest(
         return;
     }
 
+    const importer = importingModule(issuer);
     const resolvedImport = resolveImports(pkg.imports, specifier, {
         conditions,
         packageJsonPath: packageJsonPath(pkg.directory),
-        importer: importingModule(issuer)
+        importer
     });
+
+    // An empty target names no package, which Node can't find
+    if (!resolvedImport) {
+        throw moduleNotFoundError(specifier, importer.path, conditions);
+    }
+
     if (isBuiltin(resolvedImport)) {
         return;
     }

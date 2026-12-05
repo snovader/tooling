@@ -16,7 +16,11 @@ interface MappedPackage {
     readonly dependencies: Readonly<Record<string, unknown>>;
 }
 
-/** The module that imports a bare specifier */
+/**
+ * The module that imports a bare specifier, and where the map looks up its
+ * package. Errors of `exports` take `ImportingModule` instead, which has the
+ * URL that one of them names, and which an entry point doesn't have.
+ */
 export interface Importer {
     /** The importing file's path, which errors name */
     readonly path: string;

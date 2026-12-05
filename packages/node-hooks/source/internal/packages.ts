@@ -53,7 +53,19 @@ export function parsePackageRequest(specifier: string): PackageRequest {
 }
 
 /**
- * Resolves a subpath of a package, without its leading `./`, through its
+ * A bare specifier's subpath as `exports` take it: `.` for the package, `./`
+ * for `pkg/`, which names its directory, or `./name`
+ */
+export function exportsSubpath(specifier: string, subpath: string): string {
+    if (subpath) {
+        return `./${subpath}`;
+    }
+
+    return specifier.endsWith('/') ? './' : '.';
+}
+
+/**
+ * Resolves a subpath of a package, from `exportsSubpath`, through its
  * `exports`, to a URL in the package's directory. Throws Node's errors, such
  * as `ERR_PACKAGE_PATH_NOT_EXPORTED`, which name the importer where it's
  * given.
@@ -65,7 +77,7 @@ export function resolvePackageExports(
     conditions: readonly string[],
     importer: ImportingModule | undefined
 ): string {
-    const target = resolveExports(exports, subpath ? `./${subpath}` : '.', {
+    const target = resolveExports(exports, subpath, {
         conditions,
         packageJsonPath: packageJsonPath(directory),
         importer
@@ -174,6 +186,32 @@ export function getFileFormat(urlString: string): ModuleFormat | null {
         default:
             return readPackageScope(urlString)?.type ?? 'commonjs';
     }
+}
+
+/**
+ * Node's error for a package that it can't find: `ERR_MODULE_NOT_FOUND` for
+ * an import, `MODULE_NOT_FOUND` for a `require()`
+ */
+export function moduleNotFoundError(
+    specifier: string,
+    importerPath: string,
+    conditions: readonly string[]
+): Error {
+    if (conditions.includes('require')) {
+        return Object.assign(
+            new Error(
+                `Cannot find module '${specifier}'\nRequire stack:\n- ${importerPath}`
+            ),
+            { code: 'MODULE_NOT_FOUND', requireStack: [importerPath] }
+        );
+    }
+
+    return Object.assign(
+        new Error(
+            `Cannot find package '${specifier}' imported from ${importerPath}`
+        ),
+        { code: 'ERR_MODULE_NOT_FOUND' }
+    );
 }
 
 export function resolveBuiltin(specifier: string): ResolveFnOutput {

@@ -1303,9 +1303,9 @@ test(
 );
 
 /**
- * A project of hand-written maps, which npm installs the hooks into. The packages are outside node_modules, and the maps name
- * them by absolute file URLs, without a trailing slash, which Node 24 reads
- * as Node 26 does.
+ * A project of hand-written maps, which npm installs the hooks into. The
+ * packages are outside node_modules, and the maps name them by absolute file
+ * URLs, without a trailing slash, which Node 24 reads as Node 26 does.
  */
 installNodeModules(join(sandbox, 'package-map-npm'), [tarball]);
 // Modules have real paths, which the maps' URLs have to match
@@ -1673,7 +1673,9 @@ const exportsFixture: Readonly<Record<string, Content>> = {
                 import: { browser: './internal/browser.js' },
                 default: './internal/default.js'
             },
-            '#invalid': '../outside.js'
+            '#invalid': '../outside.js',
+            '#empty': '',
+            '#/internal': './internal/a.js'
         }
     },
     ...Object.fromEntries(
@@ -1705,6 +1707,8 @@ const exportsFixture: Readonly<Record<string, Content>> = {
 /** What an import and a `require()` give: a URL or a file's path, or a code */
 const expectedExports = {
     exported: ['<exported>/main.js', 'main.js'],
+    // `pkg/` names the package's directory, which `exports` can't export
+    'exported/': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
     'exported/list': ['<exported>/list.js', 'list.js'],
     'exported/list-skips-invalid': ['<exported>/list.js', 'list.js'],
     'exported/list-conditions': ['<exported>/list.js', 'list.js'],
@@ -1744,6 +1748,10 @@ const expectedExports = {
     'mixed-keys': ['ERR_INVALID_PACKAGE_CONFIG', 'ERR_INVALID_PACKAGE_CONFIG']
 };
 
+// Node 24.14 resolves an import that starts with `#/`, and earlier releases
+// reject it. The PnP hook resolves it on every Node.
+const rejectsSlashImports = /^v24\.1[23]\./.test(process.version);
+
 /** What a module of the package gets for each import, as `expectedExports` */
 const expectedImports = {
     '#exact': ['<exported>/internal/exact.js', 'internal/exact.js'],
@@ -1752,6 +1760,13 @@ const expectedImports = {
     '#conditional': ['<exported>/internal/import.js', 'internal/default.js'],
     '#fall-through': ['<exported>/internal/default.js', 'internal/default.js'],
     '#invalid': ['ERR_INVALID_PACKAGE_TARGET', 'ERR_INVALID_PACKAGE_TARGET'],
+    // Node looks for a package without a name, whose messages the PnP hook
+    // doesn't reproduce
+    '#empty': ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    // Node 24.12 and 24.13 reject a specifier that starts with `#/`
+    '#/internal': rejectsSlashImports
+        ? ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
+        : ['<exported>/internal/a.js', 'internal/a.js'],
     '#missing': ['ERR_PACKAGE_IMPORT_NOT_DEFINED', 'ERR_PACKAGE_IMPORT_NOT_DEFINED'],
     '#internal/': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
     '#': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
@@ -1813,6 +1828,24 @@ const exportsProbeArgs = [
     'probe.mjs',
     JSON.stringify({ exports: Object.keys(expectedExports), imports: Object.keys(expectedImports) })
 ];
+
+/**
+ * Leaves out what the PnP hook gives apart from Node: the messages of an
+ * empty import target, and `#/`, which Node 24.12 and 24.13 reject
+ */
+function withoutPnpDifferences(resolutions: ExportsResolutions): ExportsResolutions {
+    const { '#empty': empty, '#/internal': slashImport, ...imports } = resolutions.imports;
+    const codes = empty.map(result => (typeof result === 'string' ? result : result.code));
+
+    return {
+        exports: resolutions.exports,
+        imports: {
+            ...imports,
+            '#empty': codes,
+            ...(!rejectsSlashImports && { '#/internal': slashImport })
+        }
+    };
+}
 
 /** Each resolution's URL or path, or its error's code */
 function resolutionCodes(resolutions: ExportsResolutions): unknown {
@@ -1909,9 +1942,19 @@ registerHooks({ resolve: pnp.resolve, load: pnp.load });
     const hooked = nodeJson(
         ['--require', './.pnp.cjs', '--import', './register.mjs', ...exportsProbeArgs],
         { cwd: directory }
-    );
+    ) as ExportsResolutions;
 
-    assert.deepEqual(hooked, resolveExportsWithoutHooks());
+    assert.deepEqual(resolutionCodes(hooked), {
+        exports: expectedExports,
+        imports: {
+            ...expectedImports,
+            '#/internal': ['<exported>/internal/a.js', 'internal/a.js']
+        }
+    });
+    assert.deepEqual(
+        withoutPnpDifferences(hooked),
+        withoutPnpDifferences(resolveExportsWithoutHooks())
+    );
 });
 
 /** A case for the package-map resolve hook, which `packageMapProbe` runs */

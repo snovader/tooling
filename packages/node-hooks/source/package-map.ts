@@ -1,10 +1,7 @@
 import { isBuiltin, type ResolveHookSync } from 'node:module';
 import path from 'node:path/posix';
 import process from 'node:process';
-import {
-    pathNotExportedError,
-    type ImportingModule
-} from './internal/exports.ts';
+import type { ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
     PackageMap,
@@ -12,7 +9,8 @@ import {
     type PackageTarget
 } from './internal/package-map.ts';
 import {
-    packageJsonPath,
+    exportsSubpath,
+    moduleNotFoundError,
     readPackage,
     resolvePackageExports
 } from './internal/packages.ts';
@@ -75,7 +73,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
 
     const target = map.resolve(specifier, importer);
     if (!target) {
-        throw notFoundError(specifier, importer, context.conditions);
+        throw moduleNotFoundError(specifier, importer.path, context.conditions);
     }
 
     return resolveInPackage(target, specifier, context, nextResolve, importer);
@@ -134,18 +132,11 @@ function resolveInPackage(
             parentURL && !isRequire
                 ? { path: importer.path, url: parentURL }
                 : undefined;
-        if (namesDirectory) {
-            throw pathNotExportedError('./', {
-                conditions,
-                packageJsonPath: packageJsonPath(directory),
-                importer: exportsImporter
-            });
-        }
 
         url = resolvePackageExports(
             pkg.exports,
             directory,
-            subpath,
+            exportsSubpath(specifier, subpath),
             conditions,
             exportsImporter
         );
@@ -193,32 +184,6 @@ function resolveLegacyMain(
     throw Object.assign(
         new Error(
             `Cannot find package '${main ? `${directory}/${main}` : directory}' imported from ${importer.path}`
-        ),
-        { code: 'ERR_MODULE_NOT_FOUND' }
-    );
-}
-
-/**
- * Node's error for a package that the importer's dependencies don't name:
- * `ERR_MODULE_NOT_FOUND` for an import, `MODULE_NOT_FOUND` for a `require()`
- */
-function notFoundError(
-    specifier: string,
-    importer: Importer,
-    conditions: readonly string[]
-): Error {
-    if (conditions.includes('require')) {
-        return Object.assign(
-            new Error(
-                `Cannot find module '${specifier}'\nRequire stack:\n- ${importer.path}`
-            ),
-            { code: 'MODULE_NOT_FOUND', requireStack: [importer.path] }
-        );
-    }
-
-    return Object.assign(
-        new Error(
-            `Cannot find package '${specifier}' imported from ${importer.path}`
         ),
         { code: 'ERR_MODULE_NOT_FOUND' }
     );

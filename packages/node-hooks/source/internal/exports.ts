@@ -8,19 +8,24 @@
  * A target of `exports` or `imports`: a path, a list of fallbacks, conditions
  * that select a target, or null, which excludes the request
  */
-export type PackageTarget =
+export type ExportsTarget =
     | string
     | null
-    | readonly PackageTarget[]
-    | { readonly [condition: string]: PackageTarget };
+    | readonly ExportsTarget[]
+    | { readonly [condition: string]: ExportsTarget };
 
 /** The `exports` of a package.json: a target, or targets by subpath */
-export type PackageExports = PackageTarget;
+export type PackageExports = ExportsTarget;
 
 /** The `imports` of a package.json: targets by specifier, such as `#name` */
-export type PackageImports = Readonly<Record<string, PackageTarget>>;
+export type PackageImports = Readonly<Record<string, ExportsTarget>>;
 
-/** The module that imports a package, which Node's errors name */
+/**
+ * The module that imports a package, as Node's errors name it, by its path and
+ * in one error by its URL. The package-map hook's `Importer` is another thing:
+ * the directory where it looks up the importer's package, which is the working
+ * directory for an entry point, where Node's errors name no importer.
+ */
 export interface ImportingModule {
     readonly path: string;
     readonly url: string;
@@ -179,12 +184,12 @@ function exportsBySubpath(
     }
 
     // Array.isArray doesn't narrow a readonly array out of the union
-    const targets = exports as Readonly<Record<string, PackageTarget>>;
+    const targets = exports as Readonly<Record<string, ExportsTarget>>;
 
     let hasSubpaths: boolean | undefined;
     for (const key of Object.keys(targets)) {
         const isSubpath = key[0] === '.';
-        if (hasSubpaths === undefined) {
+        if (hasSubpaths == null) {
             hasSubpaths = isSubpath;
         } else if (hasSubpaths !== isSubpath) {
             throw invalidConfigError(

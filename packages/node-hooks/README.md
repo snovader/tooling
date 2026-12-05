@@ -224,6 +224,11 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
   `"#dependency": "dependency"`, resolves as a path in the importing package,
   rather than as the package. A target that names a built-in module goes to the
   next hook.
+- An empty `imports` target fails with Node's codes, `ERR_MODULE_NOT_FOUND` on
+  import and `MODULE_NOT_FOUND` on require, but with messages of its own.
+- Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in
+  `#/utils.js`, with `ERR_INVALID_MODULE_SPECIFIER`. The hook resolves it, as
+  Node 24.14 and later do.
 
 ## Package maps
 
