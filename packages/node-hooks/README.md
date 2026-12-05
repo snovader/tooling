@@ -5,7 +5,8 @@ Synchronous Node.js module hooks for `module.registerHooks`:
 - strip TypeScript's types with oxc instead of Node's own stripping;
 - import a file's bytes;
 - cache resolutions;
-- resolve Yarn Plug'n'Play packages.
+- resolve Yarn Plug'n'Play packages;
+- resolve packages through a package map.
 
 ```sh
 npm install @snovader/node-hooks
@@ -212,19 +213,135 @@ registerHooks({ resolve: cache.resolve });
 node --require ./.pnp.cjs --import ./register.mjs app.ts
 ```
 
+## Package maps
+
+`@snovader/node-hooks/package-map` resolves packages through a
+[package map](https://nodejs.org/api/packages.html#package-maps), as Node's
+`--experimental-package-map` does. A package imports the packages that its
+`dependencies` in the map name, and no others. A package that's hoisted into
+`node_modules`, but that the importer doesn't declare, fails to resolve.
+
+Yarn writes a map to `node_modules/.package-map.json` on each install with
+`nodeLinker: node-modules`. Register the hook, and Node resolves through it:
+
+```js
+// register.mjs
+import { registerHooks } from 'node:module';
+import { resolve } from '@snovader/node-hooks/package-map';
+
+registerHooks({ resolve });
+```
+
+```sh
+node --import ./register.mjs app.js
+```
+
+Packages with `exports` need the optional peer dependency `resolve-pkg-maps`.
+The hook loads it when it's imported, before it's registered, so that it never
+resolves its own dependency. Without it, an import of a package with `exports`
+fails.
+
+The hook finds the map once, at the first bare specifier:
+
+1. the file that `--experimental-package-map` names, in the command's arguments
+   or in `NODE_OPTIONS`;
+2. otherwise the nearest `node_modules/.package-map.json` in the working
+   directory or above it;
+3. otherwise none: the hook passes every specifier to the next hook, and Node
+   resolves as it does without the hook.
+
+So the working directory decides which map a process uses, unless the option
+names one. The option works only on a Node that has it, which rejects a map's
+path otherwise: Node 22.23.5 exits with
+`--experimental-package-map= is not allowed in NODE_OPTIONS`. The hook doesn't
+need it, nor Yarn's `nodeExperimentalPackageMap`, which adds it to
+`NODE_OPTIONS`.
+
+The hook resolves bare specifiers that aren't built-in modules. Relative and
+absolute paths, URLs, and subpath imports (`#`) go to the next hook, as do
+imports from a module whose URL isn't a `file:` URL. A bare specifier resolves
+in these steps:
+
+1. The importer's package is the nearest package of the map whose directory
+   contains the importing file. A module without a parent, such as the entry
+   point, resolves from the working directory.
+2. The importer's `dependencies` in the map name the package's id, and the id
+   names its directory.
+3. A package with `exports` resolves through them. Without `exports`, an import
+   takes the package's `main`, or its index file, as Node does, and a subpath as
+   a file. A `require()` passes the path to the next hook, and Node's CommonJS
+   resolution tries extensions, directories, and `main`.
+
+Node then detects the module's format as it does without the hook. The hook
+fails where Node's option fails, with Node's codes:
+
+| Case                                               | Error                                                           |
+| -------------------------------------------------- | --------------------------------------------------------------- |
+| The importer's dependencies don't name the package | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
+| No package of the map contains the importer        | `ERR_PACKAGE_MAP_EXTERNAL_FILE`                                 |
+| A dependency names an id that the map doesn't have | `ERR_PACKAGE_MAP_KEY_NOT_FOUND`                                 |
+| The map can't be read, or isn't valid              | `ERR_PACKAGE_MAP_INVALID`                                       |
+| `pkg/` names a package with `exports`              | `ERR_PACKAGE_PATH_NOT_EXPORTED`                                 |
+| An import names a directory, as `pkg/` can         | `ERR_UNSUPPORTED_DIR_IMPORT`                                    |
+
+A trailing slash, as in `pkg/`, names the package's directory. `exports` can't
+export it. Without `exports`, `import.meta.resolve()` gives the directory's URL,
+an import fails, and `require()` loads the package's `main`.
+
+On Node 24.12 to 24.14, `require.resolve()` doesn't run the hook (see
+[Limitations](#limitations)). It finds a hoisted package that the importer
+doesn't declare, and fails only with Node's `MODULE_NOT_FOUND`. `require()` runs
+the hook, and fails as the table says.
+
+A map isn't valid without a `packages` object, or with a package whose `url` is
+missing, empty, or not a `file:` URL. Node also rejects two packages with the
+same `url` for now, and so does the hook.
+
+With Yarn's `nodePackageMapType: loose`, the map lets each package import the
+packages hoisted to the top of `node_modules` too.
+
+### Differences from Node's option
+
+- The hook works on Node 24.12 to 24.19, and 26.0 to 26.3, which don't have the
+  option, from the map that Yarn writes. On 24.12 to 24.14, it doesn't resolve
+  `require.resolve()`.
+- Node 24 finds no package for a file in a package whose `url` ends with a
+  slash, such as Yarn's root package, whose `url` is `..`. So the files of
+  Yarn's root package fail with `ERR_PACKAGE_MAP_EXTERNAL_FILE`. Node 26 ignores
+  the slash, and so does the hook. This was checked on Node 24.22.3, and Node
+  24.20.0's source reads the URL in the same way.
+- Node prints an `ExperimentalWarning`; the hook doesn't.
+- `resolve-pkg-maps` resolves the `exports`, with the first target that the
+  conditions select. Its errors, such as `ERR_PACKAGE_PATH_NOT_EXPORTED`, have
+  messages of its own.
+- The hook returns a file's URL without checking that the file exists, and
+  without resolving symbolic links. A missing file fails when it loads, with
+  `ENOENT`, where Node fails to resolve it with `ERR_MODULE_NOT_FOUND` or
+  `MODULE_NOT_FOUND`. Leaving the checks to Node made an import of 400 packages
+  take about 50 ms longer, as long as Node's own option.
+- A subpath import whose target is a package name, such as
+  `"#dependency": "dependency"`, resolves as the next hook resolves it. Without
+  Node's option, that's through `node_modules`, whatever the map declares.
+- Once a map fails to load, each bare specifier fails with the same error. Node
+  fails the ones after the first with `ERR_PACKAGE_MAP_EXTERNAL_FILE`.
+- The require stack of `MODULE_NOT_FOUND` names only the importing file.
+- Node warns with DEP0151 when an ES module imports a package's `main` by
+  another file name, or its index file. The hook doesn't.
+
 ## Composing hooks
 
 Node runs the hooks registered last first. Each hook either handles a module
 itself, or passes it to the next hook with `nextResolve` or `nextLoad`. What it
 handles, the hooks after it don't see:
 
-| Hook              | Handles                      | Passes on              |
-| ----------------- | ---------------------------- | ---------------------- |
-| TypeScript `load` | none; strips the result      | every module           |
-| bytes `load`      | imports of the `bytes` type  | other imports          |
-| cache `resolve`   | built-ins, what it resolved  | a first resolution     |
-| PnP `resolve`     | built-ins, what PnP resolves | what PnP can't resolve |
-| PnP `load`        | files of a known format      | other URLs             |
+| Hook                  | Handles                          | Passes on                               |
+| --------------------- | -------------------------------- | --------------------------------------- |
+| TypeScript `load`     | none; strips the result          | every module                            |
+| bytes `load`          | imports of the `bytes` type      | other imports                           |
+| cache `resolve`       | built-ins, what it resolved      | a first resolution                      |
+| PnP `resolve`         | built-ins, what PnP resolves     | what PnP can't resolve                  |
+| PnP `load`            | files of a known format          | other URLs                              |
+| package-map `resolve` | bare specifiers, through the map | other specifiers, and all without a map |
 
 A hook that changes the TypeScript of a module, such as one that moves calls
 above its imports, runs on either side of the TypeScript hook:
@@ -237,6 +354,10 @@ above its imports, runs on either side of the TypeScript hook:
 
 ## Limitations
 
+- Node 24.12 to 24.14 don't run resolve hooks for `require.resolve()`, only for
+  `require()` and imports. There, `require.resolve()` resolves as if the cache,
+  PnP, and package-map hooks weren't registered. Node 24.15 and 25.8 run them
+  ([nodejs/node#62028](https://github.com/nodejs/node/pull/62028)).
 - When an ES module imports CommonJS TypeScript, Node 26 and 27 strip the hook's
   output again with amaro, which detaches a buffer for a large file. This
   applies to `.cts` files, and to `.ts` files in a `commonjs` package.

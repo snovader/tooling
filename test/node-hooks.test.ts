@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+    chmodSync,
     existsSync,
     mkdirSync,
     readdirSync,
@@ -42,7 +43,7 @@ interface PathCase {
 
 const packageDirectory = join(ROOT, 'packages/node-hooks');
 const register = '@snovader/node-hooks/register';
-const entryPoints = ['register', 'typescript', 'bytes', 'cache', 'pnp'];
+const entryPoints = ['register', 'typescript', 'bytes', 'cache', 'pnp', 'package-map'];
 const protectorInvalidation = /Invalidating protector cell ArrayBufferDetaching/;
 
 const sandbox = createSandbox();
@@ -1093,3 +1094,750 @@ console.log(JSON.stringify(names.map(name => require.resolve(\`@snovader/node-ho
         { text: 'archived', inArchive: true }
     );
 });
+
+// Node 26.4 and 24.20 have `--experimental-package-map`. Node 24 finds no
+// package for a file in a package whose `url` ends with a slash, as Yarn's
+// root package's `..` does.
+const hasNativePackageMap = process.allowedNodeEnvironmentFlags.has('--experimental-package-map');
+const nativeTrimsPackageUrls = hasNativePackageMap && !process.version.startsWith('v24.');
+
+const packageMapRegister = `import { registerHooks } from 'node:module';
+import { resolve } from '@snovader/node-hooks/package-map';
+
+registerHooks({ resolve });
+`;
+
+/**
+ * Prints what an importer gets for each specifier: the URL that an import
+ * resolves to, and what \`require()\` loads, a string or its type, or the
+ * error's code. Node 24.12 to 24.14 don't run the hook for \`require.resolve()\`.
+ */
+const resolutionsSource = `const attempt = resolve => {
+    try {
+        return resolve();
+    } catch (error) {
+        return error.code;
+    }
+};
+
+const describe = value => (typeof value === 'string' ? value : typeof value);
+
+export function resolutions(specifiers, importMeta) {
+    const require = createRequire(importMeta.url);
+    return Object.fromEntries(
+        specifiers.map(specifier => [
+            specifier,
+            [attempt(() => importMeta.resolve(specifier)), attempt(() => describe(require(specifier)))]
+        ])
+    );
+}
+`;
+
+/**
+ * A Yarn project that installs into node_modules, where Yarn writes the
+ * package map, with a workspace, a scoped package, an alias, and packages
+ * with and without exports. `@snovader/node-hooks` depends on oxc-transform,
+ * which Yarn hoists, and which the project doesn't declare.
+ */
+function installYarnNodeModules(directory: string, settings: readonly string[] = []): void {
+    writeFiles(directory, {
+        'package.json': {
+            name: 'mapped-consumer',
+            private: true,
+            type: 'module',
+            workspaces: ['packages/*'],
+            dependencies: {
+                '@snovader/node-hooks': `file:${tarball}`,
+                'resolve-pkg-maps': '^1.0.0',
+                '@scope/dual': 'file:./dual',
+                plain: 'file:./plain',
+                'aliased-maps': 'npm:resolve-pkg-maps@^1.0.0',
+                workspace: 'workspace:^'
+            }
+        },
+        // This temporary consumer creates its own lockfile, including in CI
+        '.yarnrc.yml': [
+            'nodeLinker: node-modules',
+            'enableTelemetry: false',
+            'enableImmutableInstalls: false',
+            ...settings,
+            ''
+        ].join('\n'),
+        'yarn.lock': '',
+        'packages/workspace/package.json': {
+            name: 'workspace',
+            version: '1.0.0',
+            type: 'module',
+            exports: './index.js'
+        },
+        'packages/workspace/index.js': "export default 'workspace';\n",
+        'dual/package.json': {
+            name: '@scope/dual',
+            version: '1.0.0',
+            exports: { import: './esm.mjs', require: './cjs.cjs' }
+        },
+        'dual/esm.mjs': "export default 'import';\n",
+        'dual/cjs.cjs': "module.exports = 'require';\n",
+        'plain/package.json': { name: 'plain', version: '1.0.0', main: 'lib/main' },
+        'plain/lib/main.js': "module.exports = 'main';\n",
+        'plain/lib/extra.js': "module.exports = 'extra';\n",
+        'register.mjs': packageMapRegister,
+        'resolutions.mjs': `import { createRequire } from 'node:module';\n\n${resolutionsSource}`,
+        'main.mjs': `import { createRequire } from 'node:module';
+import dual from '@scope/dual';
+import plain from 'plain';
+import extra from 'plain/lib/extra.js';
+import workspace from 'workspace';
+import { resolveExports } from 'aliased-maps';
+
+const require = createRequire(import.meta.url);
+const attempt = load => {
+    try {
+        return load();
+    } catch (error) {
+        return error.code;
+    }
+};
+
+console.log(JSON.stringify({
+    dual: [dual, require('@scope/dual')],
+    plain: [plain, require('plain'), extra, require('plain/lib/extra')],
+    workspace,
+    aliased: typeof resolveExports,
+    hoisted: [
+        attempt(() => typeof import.meta.resolve('oxc-transform')),
+        attempt(() => typeof require('oxc-transform'))
+    ]
+}));
+`,
+        'compare.mjs': `import { resolutions } from './resolutions.mjs';
+
+const specifiers = ['@scope/dual', 'plain', 'plain/lib/extra', 'plain/lib/extra.js', 'workspace', 'aliased-maps', 'oxc-transform', 'missing'];
+console.log(JSON.stringify(resolutions(specifiers, import.meta)));
+`
+    });
+    succeed(process.execPath, [YARN, 'install'], { cwd: directory });
+}
+
+const yarnProject = join(sandbox, 'package-map-yarn');
+installYarnNodeModules(yarnProject);
+
+const declaredResolutions = {
+    dual: ['import', 'require'],
+    plain: ['main', 'main', 'extra', 'extra'],
+    workspace: 'workspace',
+    aliased: 'function'
+};
+
+test('package-map hook resolves the dependencies in the map that Yarn writes, and rejects a hoisted package that the project does not declare', () => {
+    assert.ok(existsSync(join(yarnProject, 'node_modules/.package-map.json')));
+
+    assert.deepEqual(nodeJson(['--import', './register.mjs', 'main.mjs'], { cwd: yarnProject }), {
+        ...declaredResolutions,
+        hoisted: ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND']
+    });
+
+    // Without the hook, Node finds the hoisted package in node_modules
+    assert.deepEqual(nodeJson(['main.mjs'], { cwd: yarnProject }), {
+        ...declaredResolutions,
+        hoisted: ['string', 'object']
+    });
+});
+
+// Node 24.15 and 25.8 run the resolve hooks of registerHooks for
+// require.resolve(), and earlier releases don't
+const requireResolveSkipsHooks = /^v24\.1[2-4]\./.test(process.version);
+
+test('package-map hook rejects a hoisted package in require.resolve(), except on Node 24.12 to 24.14, which skip the hooks', () => {
+    writeFiles(yarnProject, {
+        'require-resolve.mjs': `import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+try {
+    console.log(JSON.stringify(typeof require.resolve('oxc-transform')));
+} catch (error) {
+    console.log(JSON.stringify(error.code));
+}
+`
+    });
+
+    assert.equal(
+        nodeJson(['--import', './register.mjs', 'require-resolve.mjs'], { cwd: yarnProject }),
+        requireResolveSkipsHooks ? 'string' : 'MODULE_NOT_FOUND'
+    );
+});
+
+test("package-map hook resolves a hoisted package with Yarn's loose map", () => {
+    const directory = join(sandbox, 'package-map-yarn-loose');
+    installYarnNodeModules(directory, ['nodePackageMapType: loose']);
+
+    assert.deepEqual(nodeJson(['--import', './register.mjs', 'main.mjs'], { cwd: directory }), {
+        ...declaredResolutions,
+        hoisted: ['string', 'object']
+    });
+});
+
+test(
+    "package-map hook resolves as Node's --experimental-package-map does with Yarn's map",
+    {
+        skip:
+            !nativeTrimsPackageUrls &&
+            'this Node has no package maps, or keeps the slash of the root package'
+    },
+    () => {
+        const hooked = nodeJson(['--import', './register.mjs', 'compare.mjs'], {
+            cwd: yarnProject
+        });
+        const native = nodeJson(
+            ['--experimental-package-map=node_modules/.package-map.json', 'compare.mjs'],
+            { cwd: yarnProject }
+        );
+
+        assert.deepEqual(hooked, native);
+        assert.deepEqual((hooked as Record<string, unknown>)['oxc-transform'], [
+            'ERR_MODULE_NOT_FOUND',
+            'MODULE_NOT_FOUND'
+        ]);
+    }
+);
+
+/**
+ * A project of hand-written maps, which npm installs the hooks and their peer
+ * dependency into. The packages are outside node_modules, and the maps name
+ * them by absolute file URLs, without a trailing slash, which Node 24 reads
+ * as Node 26 does.
+ */
+installNodeModules(join(sandbox, 'package-map-npm'), [tarball, 'resolve-pkg-maps@^1.0.0']);
+// Modules have real paths, which the maps' URLs have to match
+const mapProject = realpathSync(join(sandbox, 'package-map-npm'));
+
+const mapProjectUrl = (path: string): string => pathToFileURL(join(mapProject, path)).href;
+
+function mappedPackages(): Record<string, unknown> {
+    return {
+        app: {
+            url: pathToFileURL(mapProject).href,
+            dependencies: {
+                one: 'one',
+                two: 'two',
+                dual: 'dual',
+                plain: 'plain',
+                indexed: 'indexed',
+                constructor: 'gone'
+            }
+        },
+        one: { url: mapProjectUrl('packages/one'), dependencies: { lib: 'lib@1' } },
+        two: { url: mapProjectUrl('packages/two'), dependencies: { lib: 'lib@2' } },
+        'lib@1': { url: mapProjectUrl('packages/lib-1') },
+        'lib@2': { url: mapProjectUrl('packages/lib-2') },
+        dual: { url: mapProjectUrl('packages/dual') },
+        plain: { url: mapProjectUrl('packages/plain') },
+        indexed: { url: mapProjectUrl('packages/indexed') }
+    };
+}
+
+writeFiles(mapProject, {
+    'node_modules/.package-map.json': { packages: mappedPackages() },
+    'register.mjs': packageMapRegister,
+    'resolutions.mjs': `import { createRequire } from 'node:module';\n\n${resolutionsSource}`,
+    // CommonJS that requires the first version, and an ES module that imports the second
+    'packages/one/package.json': { name: 'one', main: 'index.js' },
+    'packages/one/index.js': "exports.lib = require('lib');\n",
+    'packages/two/package.json': { name: 'two', type: 'module', exports: './index.js' },
+    'packages/two/index.js': "export { default as lib } from 'lib';\n",
+    'packages/lib-1/package.json': { name: 'lib', exports: './index.cjs' },
+    'packages/lib-1/index.cjs': "module.exports = 'lib 1';\n",
+    'packages/lib-2/package.json': { name: 'lib', main: 'index.js' },
+    'packages/lib-2/index.js': "module.exports = 'lib 2';\n",
+    'packages/dual/package.json': {
+        name: 'dual',
+        exports: { '.': { import: './esm.mjs', require: './cjs.cjs' }, './feature': './feature.js' }
+    },
+    'packages/dual/esm.mjs': "export default 'import';\n",
+    'packages/dual/cjs.cjs': "module.exports = 'require';\n",
+    'packages/dual/feature.js': "module.exports = 'feature';\n",
+    // Without exports: a main without its extension, and files by subpath
+    'packages/plain/package.json': { name: 'plain', main: 'lib/main' },
+    'packages/plain/lib/main.js': "module.exports = 'main';\n",
+    'packages/plain/lib/extra.js': "module.exports = 'extra';\n",
+    'packages/indexed/package.json': { name: 'indexed' },
+    'packages/indexed/index.js': "module.exports = 'index';\n",
+    'main.mjs': `import { createRequire } from 'node:module';
+import dual from 'dual';
+import feature from 'dual/feature';
+import plain from 'plain';
+import extra from 'plain/lib/extra.js';
+import indexed from 'indexed';
+import * as two from 'two';
+
+const require = createRequire(import.meta.url);
+const attempt = load => {
+    try {
+        return load();
+    } catch (error) {
+        return error.code;
+    }
+};
+
+console.log(JSON.stringify({
+    versions: [require('one').lib, two.lib],
+    dual: [dual, require('dual'), feature, require('dual/feature')],
+    plain: [plain, require('plain'), extra, require('plain/lib/extra')],
+    indexed: [indexed, require('indexed')],
+    missingKey: [attempt(() => import.meta.resolve('constructor')), attempt(() => require('constructor'))],
+    undeclared: [attempt(() => import.meta.resolve('lib')), attempt(() => require('lib'))],
+    notExported: attempt(() => import.meta.resolve('dual/missing')),
+    directories: {
+        'dual/': [attempt(() => import.meta.resolve('dual/')), attempt(() => require('dual/'))],
+        'plain/': [
+            attempt(() => import.meta.resolve('plain/')),
+            await import('plain/').then(() => 'loaded', error => error.code),
+            attempt(() => require('plain/'))
+        ],
+        'plain/lib/': [
+            attempt(() => import.meta.resolve('plain/lib/')),
+            await import('plain/lib/').then(() => 'loaded', error => error.code)
+        ]
+    }
+}));
+`,
+    'compare.mjs': `import { resolutions } from './resolutions.mjs';
+
+const specifiers = ['one', 'two', 'dual', 'dual/feature', 'dual/', 'plain', 'plain/', 'plain/lib/extra', 'plain/lib/extra.js', 'indexed', 'lib', 'constructor', 'toString'];
+console.log(JSON.stringify(resolutions(specifiers, import.meta)));
+`
+});
+
+test('package-map hook resolves two versions of a package for different importers, with and without exports', () => {
+    // The hooks' package isn't in the map. Loading resolve-pkg-maps through
+    // the hook would fail, so the exports show that it loads before.
+    assert.deepEqual(nodeJson(['--import', './register.mjs', 'main.mjs'], { cwd: mapProject }), {
+        versions: ['lib 1', 'lib 2'],
+        dual: ['import', 'require', 'feature', 'feature'],
+        plain: ['main', 'main', 'extra', 'extra'],
+        indexed: ['index', 'index'],
+        missingKey: ['ERR_PACKAGE_MAP_KEY_NOT_FOUND', 'ERR_PACKAGE_MAP_KEY_NOT_FOUND'],
+        undeclared: ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+        notExported: 'ERR_PACKAGE_PATH_NOT_EXPORTED',
+        // Node resolves a trailing slash to the package's directory, which
+        // exports can't export, and which an import can't load
+        directories: {
+            'dual/': ['ERR_PACKAGE_PATH_NOT_EXPORTED', 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+            'plain/': [mapProjectUrl('packages/plain/'), 'ERR_UNSUPPORTED_DIR_IMPORT', 'main'],
+            'plain/lib/': [mapProjectUrl('packages/plain/lib/'), 'ERR_UNSUPPORTED_DIR_IMPORT']
+        }
+    });
+});
+
+test(
+    "package-map hook resolves as Node's --experimental-package-map does with a hand-written map",
+    { skip: !hasNativePackageMap && 'this Node has no package maps' },
+    () => {
+        const hooked = nodeJson(['--import', './register.mjs', 'compare.mjs'], { cwd: mapProject });
+        const native = nodeJson(
+            ['--experimental-package-map=node_modules/.package-map.json', 'compare.mjs'],
+            { cwd: mapProject }
+        );
+
+        assert.deepEqual(hooked, native);
+    }
+);
+
+test('package-map hook throws for an importer outside every package of the map, as Node does', () => {
+    writeFiles(sandbox, {
+        'package-map-outside/entry.mjs': `import { resolutions } from '${mapProjectUrl('resolutions.mjs')}';
+
+console.log(JSON.stringify(resolutions(['dual'], import.meta)));
+`
+    });
+
+    assert.deepEqual(
+        nodeJson(['--import', './register.mjs', '../package-map-outside/entry.mjs'], {
+            cwd: mapProject
+        }),
+        { dual: ['ERR_PACKAGE_MAP_EXTERNAL_FILE', 'ERR_PACKAGE_MAP_EXTERNAL_FILE'] }
+    );
+});
+
+test(
+    'package-map hook reads the map that --experimental-package-map names, in the arguments or NODE_OPTIONS',
+    { skip: !hasNativePackageMap && 'this Node has no package maps' },
+    () => {
+        // Node's own map resolves the hooks, and the hooks' peer dependency,
+        // before the hook is registered
+        const hooksDirectory = realpathSync(join(mapProject, 'node_modules/@snovader/node-hooks'));
+        const packages = mappedPackages();
+        writeFiles(mapProject, {
+            'flagged maps/package map.json': {
+                packages: {
+                    ...packages,
+                    app: {
+                        url: pathToFileURL(mapProject).href,
+                        dependencies: { '@snovader/node-hooks': 'hooks', lib: 'lib@2' }
+                    },
+                    hooks: {
+                        url: pathToFileURL(hooksDirectory).href,
+                        dependencies: { 'resolve-pkg-maps': 'resolve-pkg-maps' }
+                    },
+                    'resolve-pkg-maps': {
+                        url: pathToFileURL(join(mapProject, 'node_modules/resolve-pkg-maps')).href
+                    }
+                }
+            },
+            // The map that the hook finds otherwise doesn't name lib for the project
+            'flagged.mjs': "import lib from 'lib';\n\nconsole.log(JSON.stringify(lib));\n"
+        });
+
+        assert.equal(
+            nodeJson(
+                [
+                    '--experimental-package-map',
+                    'flagged maps/package map.json',
+                    '--import',
+                    './register.mjs',
+                    'flagged.mjs'
+                ],
+                { cwd: mapProject }
+            ),
+            'lib 2'
+        );
+        assert.equal(
+            nodeJson(['--import', './register.mjs', 'flagged.mjs'], {
+                cwd: mapProject,
+                env: {
+                    ...process.env,
+                    NODE_OPTIONS: '--experimental-package-map="flagged maps/package map.json"'
+                }
+            }),
+            'lib 2'
+        );
+    }
+);
+
+const invalidMaps: Readonly<Record<string, readonly [map: string | object, reason: RegExp]>> = {
+    'invalid JSON': ['{', /: invalid JSON$/],
+    'no packages': [{}, /: missing "packages" object$/],
+    'no url': [{ packages: { a: {} } }, /: package "a" is missing "url" field$/],
+    'empty url': [{ packages: { a: { url: '' } } }, /: package "a" has an empty "url" field$/],
+    'url of another type': [
+        { packages: { a: { url: 1 } } },
+        /: package "a" has invalid "url" field: expected string, got number$/
+    ],
+    'invalid url': [
+        { packages: { a: { url: 'http://[' } } },
+        /: package "a" has invalid url "http:\/\/\["$/
+    ],
+    'url of another scheme': [
+        { packages: { a: { url: 'https://example.com/a' } } },
+        /: package "a" has unsupported URL scheme in url "https:\/\/example\.com\/a"; only file: URLs/
+    ],
+    'same url twice': [
+        { packages: { a: { url: '../a' }, b: { url: '../a' } } },
+        /: packages "a" and "b" have the same url "\.\.\/a"; this will be supported in the future$/
+    ]
+};
+
+const invalidMapEntry = `import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const errors = [];
+for (const resolve of [() => import.meta.resolve('dependency'), () => require('dependency')]) {
+    try {
+        resolve();
+    } catch ({ name, code, message }) {
+        errors.push({ name, code, message });
+    }
+}
+console.log(JSON.stringify(errors));
+`;
+
+/** An error that `invalidMapEntry` prints */
+interface MapError {
+    readonly name: string;
+    readonly code: string;
+    readonly message: string;
+}
+
+/** Resolves a specifier with a map, and gives the errors for import and require */
+function invalidMapErrors(name: string, map: string | object, args: readonly string[]): unknown {
+    const directory = join(sandbox, 'package-map-invalid', name.replaceAll(' ', '-'));
+    writeFiles(directory, {
+        'node_modules/.package-map.json': map,
+        'entry.mjs': invalidMapEntry
+    });
+
+    return nodeJson([...args, 'entry.mjs'], { cwd: directory });
+}
+
+for (const [name, [map, reason]] of Object.entries(invalidMaps)) {
+    test(`package-map hook rejects a map with ${name}, as Node does`, () => {
+        const register = join(mapProject, 'register.mjs');
+        const errors = invalidMapErrors(name, map, ['--import', register]) as MapError[];
+
+        assert.equal(errors.length, 2);
+        for (const error of errors) {
+            assert.equal(error.name, 'SyntaxError');
+            assert.equal(error.code, 'ERR_PACKAGE_MAP_INVALID');
+            assert.match(
+                error.message,
+                /^Invalid package-map\.json at ".+[\\/]\.package-map\.json"/
+            );
+            assert.match(error.message, reason);
+        }
+
+        if (hasNativePackageMap) {
+            const native = invalidMapErrors(name, map, [
+                '--experimental-package-map=node_modules/.package-map.json'
+            ]) as typeof errors;
+            assert.deepEqual(errors[0], native[0]);
+        }
+    });
+}
+
+test(
+    'package-map hook rejects a map that it cannot read',
+    {
+        skip: process.getuid?.() === 0 && 'root reads any file'
+    },
+    () => {
+        const directory = join(sandbox, 'package-map-invalid/unreadable');
+        writeFiles(directory, {
+            'node_modules/.package-map.json': '{}',
+            'entry.mjs': invalidMapEntry
+        });
+        chmodSync(join(directory, 'node_modules/.package-map.json'), 0o000);
+
+        const errors = nodeJson(['--import', join(mapProject, 'register.mjs'), 'entry.mjs'], {
+            cwd: directory
+        }) as MapError[];
+        assert.deepEqual(
+            errors.map(({ code }) => code),
+            ['ERR_PACKAGE_MAP_INVALID', 'ERR_PACKAGE_MAP_INVALID']
+        );
+        assert.match(errors[0].message, /: failed to read$/);
+    }
+);
+
+test('package-map hook leaves resolution to Node in a project without a map, as npm installs it', () => {
+    writeFiles(consumer, {
+        'package-map/register.mjs': packageMapRegister,
+        'package-map/entry.mjs':
+            "console.log(JSON.stringify(import.meta.resolve('@snovader/node-hooks/cache')));\n"
+    });
+
+    const expected = nodeJson(['package-map/entry.mjs']);
+    assert.match(expected as string, /node_modules\/@snovader\/node-hooks\/dist\/cache\.js$/);
+    assert.equal(
+        nodeJson(['--import', './package-map/register.mjs', 'package-map/entry.mjs']),
+        expected
+    );
+});
+
+test("package-map hook fails an import of a package's exports without its peer dependency, and resolves the rest", () => {
+    // npm left out the peer dependency in the consumer, which has the hooks
+    writeFiles(consumer, { 'package-map/register.mjs': packageMapRegister });
+    const directory = join(sandbox, 'package-map-peer');
+    writeFiles(directory, {
+        'packages/exported/package.json': { exports: './index.js' },
+        'packages/exported/index.js': "module.exports = 'exported';\n",
+        'packages/plain/package.json': {},
+        'packages/plain/index.js': "module.exports = 'plain';\n",
+        'entry.mjs': `try {
+    await import('exported');
+} catch ({ message, cause }) {
+    console.log(JSON.stringify({ message, cause: cause?.code }));
+}
+console.log(JSON.stringify((await import('plain')).default));
+`
+    });
+    const realDirectory = realpathSync(directory);
+    writeFiles(directory, {
+        'node_modules/.package-map.json': {
+            packages: {
+                root: {
+                    url: pathToFileURL(realDirectory).href,
+                    dependencies: { exported: 'exported', plain: 'plain' }
+                },
+                exported: { url: pathToFileURL(join(realDirectory, 'packages/exported')).href },
+                plain: { url: pathToFileURL(join(realDirectory, 'packages/plain')).href }
+            }
+        }
+    });
+
+    const output = succeed(
+        process.execPath,
+        ['--import', join(consumer, 'package-map/register.mjs'), 'entry.mjs'],
+        { cwd: directory }
+    );
+    assert.deepEqual(
+        output
+            .trim()
+            .split('\n')
+            .map(line => JSON.parse(line) as unknown),
+        [
+            {
+                message:
+                    "@snovader/node-hooks/package-map needs its peer dependency 'resolve-pkg-maps' to resolve packages' exports",
+                cause: 'MODULE_NOT_FOUND'
+            },
+            'plain'
+        ]
+    );
+});
+
+/** A case for the package-map resolve hook, which `packageMapProbe` runs */
+interface PackageMapProbe {
+    readonly windows: boolean;
+    readonly cwd: string;
+    readonly nodeOptions?: string;
+    readonly files: Readonly<Record<string, unknown>>;
+    readonly specifier: string;
+    readonly parentURL: string;
+}
+
+/**
+ * Runs the package-map resolve hook on Windows or POSIX paths on any
+ * platform, as `pathProbe` does, with the working directory and NODE_OPTIONS
+ * of the case. It runs in the project that has the hooks' peer dependency.
+ */
+const packageMapProbe = `import fs from 'node:fs';
+
+const { windows, cwd, nodeOptions, files, specifier, parentURL } = JSON.parse(process.argv[2]);
+
+if (windows !== (process.platform === 'win32')) {
+    Object.defineProperty(process, 'platform', { value: windows ? 'win32' : 'linux' });
+}
+const { resolve } = await import('@snovader/node-hooks/package-map');
+
+process.cwd = () => cwd;
+process.env.NODE_OPTIONS = nodeOptions ?? '';
+fs.readFileSync = path => {
+    if (!Object.hasOwn(files, path)) {
+        throw Object.assign(new Error('no such file'), { code: 'ENOENT' });
+    }
+    return JSON.stringify(files[path]);
+};
+fs.statSync = path => (Object.hasOwn(files, path) ? { isFile: () => true } : undefined);
+fs.realpathSync = path => path;
+
+try {
+    const context = { parentURL, conditions: ['node', 'import'] };
+    const { url } = resolve(specifier, context, () => ({ url: 'next' }));
+    console.log(JSON.stringify({ url }));
+} catch (error) {
+    console.log(JSON.stringify({ error: error.code }));
+}
+`;
+
+function probePackageMap(probeCase: PackageMapProbe): unknown {
+    writeFiles(mapProject, { 'platform-paths/probe.mjs': packageMapProbe });
+    return nodeJson(['platform-paths/probe.mjs', JSON.stringify(probeCase)], { cwd: mapProject });
+}
+
+/** A map whose root package, at `root`, depends on a package with exports */
+function rootWithDependency(
+    root: string,
+    mapDirectory = `${root}/node_modules`
+): Record<string, unknown> {
+    return {
+        [`${mapDirectory}/.package-map.json`]: {
+            packages: {
+                '.': { url: '..', dependencies: { dependency: 'dependency' } },
+                dependency: { url: './dependency' }
+            }
+        },
+        [`${root}/node_modules/dependency/package.json`]: { exports: './index.js' }
+    };
+}
+
+interface PackageMapPathCase {
+    readonly name: string;
+    readonly probe: PackageMapProbe;
+    readonly expected: unknown;
+}
+
+const packageMapPathCases: readonly PackageMapPathCase[] = [
+    {
+        name: 'Windows paths: package-map resolve finds the map above the working directory on a drive',
+        probe: {
+            windows: true,
+            cwd: 'C:\\project\\src',
+            files: rootWithDependency('C:/project'),
+            specifier: 'dependency',
+            parentURL: 'file:///C:/project/src/a.js'
+        },
+        expected: { url: 'file:///C:/project/node_modules/dependency/index.js' }
+    },
+    {
+        name: "Windows paths: package-map resolve finds a package at a drive's root",
+        probe: {
+            windows: true,
+            cwd: 'C:\\project',
+            files: rootWithDependency('C:', 'C:/node_modules'),
+            specifier: 'dependency',
+            parentURL: 'file:///C:/a.js'
+        },
+        expected: { url: 'file:///C:/node_modules/dependency/index.js' }
+    },
+    {
+        name: 'Windows paths: package-map resolve finds the map on a UNC share',
+        probe: {
+            windows: true,
+            cwd: '\\\\server\\share\\project',
+            files: rootWithDependency('//server/share/project'),
+            specifier: 'dependency',
+            parentURL: 'file://server/share/project/a.js'
+        },
+        expected: { url: 'file://server/share/project/node_modules/dependency/index.js' }
+    },
+    {
+        name: 'Windows paths: package-map resolve reads a map that NODE_OPTIONS names by a path with backslashes',
+        probe: {
+            windows: true,
+            cwd: 'C:\\elsewhere',
+            nodeOptions: '--experimental-package-map=C:\\project\\node_modules\\.package-map.json',
+            files: rootWithDependency('C:/project'),
+            specifier: 'dependency',
+            parentURL: 'file:///C:/project/a.js'
+        },
+        expected: { url: 'file:///C:/project/node_modules/dependency/index.js' }
+    },
+    {
+        name: 'Windows paths: package-map resolve reads a map that NODE_OPTIONS names relative to the working directory',
+        probe: {
+            windows: true,
+            cwd: 'C:\\project',
+            nodeOptions: '--experimental-package-map node_modules\\.package-map.json',
+            files: rootWithDependency('C:/project'),
+            specifier: 'dependency',
+            parentURL: 'file:///C:/project/a.js'
+        },
+        expected: { url: 'file:///C:/project/node_modules/dependency/index.js' }
+    },
+    {
+        name: 'Windows paths: package-map resolve throws for an importer on another drive',
+        probe: {
+            windows: true,
+            cwd: 'C:\\project',
+            files: rootWithDependency('C:/project'),
+            specifier: 'dependency',
+            parentURL: 'file:///D:/project/a.js'
+        },
+        expected: { error: 'ERR_PACKAGE_MAP_EXTERNAL_FILE' }
+    },
+    {
+        name: 'POSIX paths: package-map resolve keeps backslashes in directory names',
+        probe: {
+            windows: false,
+            cwd: '/back\\slash',
+            files: rootWithDependency('/back\\slash'),
+            specifier: 'dependency',
+            parentURL: 'file:///back%5Cslash/a.js'
+        },
+        expected: { url: 'file:///back%5Cslash/node_modules/dependency/index.js' }
+    }
+];
+
+for (const { name, probe, expected } of packageMapPathCases) {
+    test(name, () => assert.deepEqual(probePackageMap(probe), expected));
+}

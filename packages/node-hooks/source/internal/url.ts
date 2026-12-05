@@ -76,7 +76,11 @@ export function pathToFileUrl(path: string): string {
             : `file://${normalizedPath}`;
     }
 
-    return pathToFileURL(normalizedPath, { windows: isWindows }).href;
+    // Node drops the trailing slash of a UNC path with forward slashes
+    return pathToFileURL(
+        isWindows ? normalizedPath.replaceAll('/', '\\') : normalizedPath,
+        { windows: isWindows }
+    ).href;
 }
 
 /** Carries a specifier's search and hash over to the URL it resolved to */

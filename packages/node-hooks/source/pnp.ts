@@ -8,11 +8,14 @@ import module, {
 } from 'node:module';
 import process from 'node:process';
 import type * as ResolvePkgMaps from 'resolve-pkg-maps';
+import { isFile } from './internal/files.ts';
 import {
     getFileFormat,
+    parsePackageRequest,
     readPackage,
     readPackageScope,
-    resolveBuiltin
+    resolveBuiltin,
+    resolvePackageExports
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
@@ -107,12 +110,9 @@ function resolveRequest(
     issuer: string,
     conditions: string[]
 ): string | undefined {
-    const sliceIndex = specifier[0] === '@' ? 2 : 1;
-    const parts = specifier.split('/');
-    const packageName = parts.slice(0, sliceIndex).join('/');
-    const subpath = parts.slice(sliceIndex).join('/');
+    const { name, subpath } = parsePackageRequest(specifier);
 
-    const unqualified = tryResolveToUnqualified(packageName, specifier, issuer);
+    const unqualified = tryResolveToUnqualified(name, specifier, issuer);
     if (!unqualified) {
         return;
     }
@@ -124,15 +124,18 @@ function resolveRequest(
         return;
     }
 
-    let resolvedImport: string | undefined;
-
     if (pkg.exports) {
         const { resolveExports } = loadResolvePkgMaps();
-        [resolvedImport] = resolveExports(pkg.exports, subpath, conditions);
-    } else {
-        resolvedImport = subpath || (pkg.main ?? 'index.js');
+        return resolvePackageExports(
+            pkg.exports,
+            unqualified,
+            subpath,
+            conditions,
+            resolveExports
+        );
     }
 
+    const resolvedImport = subpath || (pkg.main ?? 'index.js');
     if (!resolvedImport) {
         return;
     }
@@ -229,10 +232,6 @@ function resolveWithExtension(urlString: string): string | undefined {
             return pathToFileUrl(maybeFilePath);
         }
     }
-}
-
-function isFile(path: string): boolean {
-    return fs.statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 
 let resolvePkgMaps: typeof ResolvePkgMaps | undefined;

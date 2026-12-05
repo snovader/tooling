@@ -1,7 +1,7 @@
 {
     "name": "@snovader/node-hooks",
-    "version": "0.2.1",
-    "description": "Synchronous Node.js module hooks: TypeScript stripping with oxc, byte imports, a resolution cache, and Yarn Plug'n'Play resolution.",
+    "version": "0.3.0",
+    "description": "Synchronous Node.js module hooks: TypeScript stripping with oxc, byte imports, a resolution cache, Yarn Plug'n'Play resolution, and package maps.",
     "license": "MIT",
     "type": "module",
     "files": [
@@ -38,6 +38,10 @@
             "./pnp": {
                 "types": "./dist/pnp.d.ts",
                 "default": "./dist/pnp.js"
+            },
+            "./package-map": {
+                "types": "./dist/package-map.d.ts",
+                "default": "./dist/package-map.js"
             }
         }
     },
@@ -47,7 +51,8 @@
         "typescript",
         "type-stripping",
         "oxc",
-        "yarn-pnp"
+        "yarn-pnp",
+        "package-map"
     ],
     "engines": {
         "node": ">=24.12.0"
@@ -57,7 +62,8 @@
         "./typescript": "./source/typescript.ts",
         "./bytes": "./source/bytes.ts",
         "./cache": "./source/cache.ts",
-        "./pnp": "./source/pnp.ts"
+        "./pnp": "./source/pnp.ts",
+        "./package-map": "./source/package-map.ts"
     },
     "scripts": {
         "build": "tsc -p tsconfig.dist.json",
