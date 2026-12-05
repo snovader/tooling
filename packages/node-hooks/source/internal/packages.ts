@@ -89,7 +89,7 @@ export function packageJsonPath(directory: string): string {
  */
 export function readPackageScope(urlString: string): PackageData | undefined {
     const directory = parentDirectory(fileUrlToPath(urlString));
-    if (directory === undefined) {
+    if (directory == null) {
         return undefined;
     }
 
@@ -122,7 +122,15 @@ function readPackageFile(directory: string): PackageData | false {
             content
         ) as PackageData;
 
-        return { directory, type, main, module, exports, imports };
+        // Node ignores a `main` that isn't a string
+        return {
+            directory,
+            type,
+            main: typeof main === 'string' ? main : undefined,
+            module,
+            exports,
+            imports
+        };
     } catch {
         return false;
     }

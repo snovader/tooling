@@ -7,14 +7,22 @@ import module, {
 } from 'node:module';
 import path from 'node:path/posix';
 import process from 'node:process';
-import { moduleNotFoundError } from './internal/errors.ts';
+import {
+    importerName,
+    moduleNotFoundError,
+    requireOfImportNotFoundError
+} from './internal/errors.ts';
 import { resolveImports, type ImportingModule } from './internal/exports.ts';
 import {
     namesDirectory,
     resolveImportFile,
     resolveRequireFile
 } from './internal/file-resolution.ts';
-import { resolvePackageSubpath } from './internal/package-resolution.ts';
+import { isFile } from './internal/files.ts';
+import {
+    resolvePackageAsImport,
+    resolvePackageSubpath
+} from './internal/package-resolution.ts';
 import {
     getFileFormat,
     isBareSpecifier,
@@ -22,7 +30,8 @@ import {
     packageUrl,
     parsePackageRequest,
     readPackageScope,
-    resolveBuiltin
+    resolveBuiltin,
+    type PackageData
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
@@ -59,6 +68,12 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     }
 
     const { parentURL, conditions } = context;
+
+    // Node resolves only a file URL from a module of another scheme, such as
+    // `data:`, which has no directory or package
+    if (parentURL && !isFileUrl(parentURL) && !isFileUrl(specifier)) {
+        return nextResolve(specifier, context);
+    }
 
     const issuer = parentURL ?? pathToFileUrl(`${process.cwd()}/`);
 
@@ -131,7 +146,7 @@ function resolveRequest(
         directory,
         subpath,
         conditions,
-        importerPath: fileUrlToPath(issuer),
+        importerPath: importerName(parentURL),
         parentURL
     });
 }
@@ -187,9 +202,98 @@ function resolvePrivateRequest(
         return;
     }
 
-    // The target names a file, without extensions to try, for an import and
-    // for a require(), as in Node
-    return packageUrl(pkg.directory, resolvedImport);
+    const isRequire = conditions.includes('require');
+
+    if (!isRequire) {
+        return resolveImportTarget(resolvedImport, pkg, conditions);
+    }
+
+    return resolveRequireTarget(specifier, resolvedImport, pkg, conditions);
+}
+
+/**
+ * Resolves the target of a subpath import: a file, without extensions to
+ * try, or a package, which resolves as an import does, from the package.json,
+ * for an import and for a `require()`, as in Node. Gives undefined where PnP
+ * doesn't know the package.
+ */
+function resolveImportTarget(
+    target: string,
+    pkg: PackageData,
+    conditions: string[]
+): string | undefined {
+    if (target.startsWith('./')) {
+        return packageUrl(pkg.directory, target);
+    }
+
+    const { name, subpath } = parsePackageRequest(target);
+    const jsonPath = packageJsonPath(pkg.directory);
+    const jsonUrl = pathToFileUrl(jsonPath);
+
+    const directory = tryResolveToUnqualified(name, target, jsonUrl);
+    if (!directory) {
+        return undefined;
+    }
+
+    return resolvePackageAsImport({
+        specifier: target,
+        directory,
+        subpath,
+        conditions,
+        importerPath: jsonPath,
+        parentURL: jsonUrl
+    });
+}
+
+/**
+ * Resolves the target of a subpath import for a `require()`, which checks
+ * that the file is there, and throws CommonJS's error, as Node does in
+ * finalizeEsmResolution
+ */
+function resolveRequireTarget(
+    specifier: string,
+    target: string,
+    pkg: PackageData,
+    conditions: string[]
+): string | undefined {
+    const jsonPath = packageJsonPath(pkg.directory);
+
+    let url: string | undefined;
+    try {
+        url = resolveImportTarget(target, pkg, conditions);
+    } catch (error) {
+        throw requireOfImportError(error, specifier, jsonPath);
+    }
+
+    if (url && !isFile(fileUrlToPath(url))) {
+        throw requireOfImportNotFoundError(fileUrlToPath(url), jsonPath);
+    }
+
+    return url;
+}
+
+/**
+ * The error of a `require()` whose target fails to resolve as an import: a
+ * file that isn't there, which an import's error gives the URL of, or else
+ * the request, where the package isn't found
+ */
+function requireOfImportError(
+    error: unknown,
+    specifier: string,
+    jsonPath: string
+): unknown {
+    const { code, url } = error as { code?: unknown; url?: unknown };
+
+    if (
+        code !== 'ERR_MODULE_NOT_FOUND' &&
+        code !== 'ERR_UNSUPPORTED_DIR_IMPORT'
+    ) {
+        return error;
+    }
+
+    return typeof url === 'string'
+        ? requireOfImportNotFoundError(fileUrlToPath(url), jsonPath)
+        : requireOfImportNotFoundError(specifier);
 }
 
 /**
@@ -201,7 +305,7 @@ function resolveFile(
     issuer: string,
     { parentURL, conditions }: Parameters<ResolveHookSync>[1]
 ): string {
-    const importerPath = fileUrlToPath(issuer);
+    const importerPath = importerName(parentURL);
 
     if (!conditions.includes('require')) {
         return resolveImportFile(new URL(specifier, issuer).href, importerPath);

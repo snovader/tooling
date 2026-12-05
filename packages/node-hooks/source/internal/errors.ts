@@ -1,7 +1,8 @@
 // Errors as Node throws them, with Node's codes, classes, and properties, so
 // that a caller that checks them sees what it sees without the hooks.
 
-import { fileUrlToPath } from './url.ts';
+import process from 'node:process';
+import { fileUrlToPath, isFileUrl, joinPath, normalizePath } from './url.ts';
 
 type ErrorClass = new (message: string, options?: ErrorOptions) => Error;
 
@@ -26,6 +27,19 @@ export function nodeError(
     );
 
     return Object.assign(error, { code, ...properties });
+}
+
+/**
+ * The importer as Node's errors name it: a file by its path, another module,
+ * such as a `data:` URL, by its URL, and the working directory, with a
+ * trailing slash, where there is none
+ */
+export function importerName(parentURL: string | undefined): string {
+    if (!parentURL) {
+        return joinPath(normalizePath(process.cwd()), '');
+    }
+
+    return isFileUrl(parentURL) ? fileUrlToPath(parentURL) : parentURL;
 }
 
 /**
@@ -68,6 +82,22 @@ export function requireNotFoundError(
         'MODULE_NOT_FOUND',
         `Cannot find module '${request}'\nRequire stack:\n- ${importerPath}`,
         { properties: { requireStack: [importerPath] } }
+    );
+}
+
+/**
+ * Node's error for a `require()` that resolves as an import, as a subpath
+ * import whose target is a package does: it names the request where the
+ * package isn't found, and the file and the package.json where the file isn't
+ */
+export function requireOfImportNotFoundError(
+    request: string,
+    packageJsonPath?: string
+): Error {
+    return nodeError(
+        'MODULE_NOT_FOUND',
+        `Cannot find module '${request}'`,
+        packageJsonPath ? { properties: { path: packageJsonPath } } : {}
     );
 }
 

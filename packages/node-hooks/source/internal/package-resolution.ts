@@ -46,6 +46,7 @@ const legacyMainSuffixes = [
     '/index.node'
 ];
 const indexFiles = ['index.js', 'index.json', 'index.node'];
+const repeatedSlashPattern = /\/{2,}/g;
 
 /**
  * Resolves a subpath of a package whose directory is known, to a URL, as
@@ -59,7 +60,11 @@ export function resolvePackageSubpath(request: PackageSubpathRequest): string {
     const isRequire = conditions.includes('require');
 
     if (pkg?.exports != null) {
-        return resolveThroughExports(pkg.exports, request, isRequire);
+        // Node's errors name the importer of an import, and not of a require()
+        return resolveThroughExports(pkg.exports, request, {
+            namesImporter: !isRequire,
+            rejectsDirectory: !isRequire
+        });
     }
 
     return isRequire
@@ -67,10 +72,37 @@ export function resolvePackageSubpath(request: PackageSubpathRequest): string {
         : resolveLegacyImport(request, pkg?.main);
 }
 
+/**
+ * Resolves a subpath of a package as an import does, whatever the conditions,
+ * as Node resolves the package that a subpath import's target names, for an
+ * import and for a `require()`, in packageResolve. Throws as an import does,
+ * but leaves a directory that a `require()` resolves to for its caller to
+ * check.
+ */
+export function resolvePackageAsImport(request: PackageSubpathRequest): string {
+    const pkg = readPackage(request.directory);
+
+    if (pkg?.exports != null) {
+        return resolveThroughExports(pkg.exports, request, {
+            namesImporter: true,
+            rejectsDirectory: !request.conditions.includes('require')
+        });
+    }
+
+    return resolveLegacyImport(request, pkg?.main);
+}
+
+interface ExportsResolution {
+    /** Whether errors name the importer, which they do where it has a URL */
+    namesImporter: boolean;
+    /** Whether a target that names a directory throws */
+    rejectsDirectory: boolean;
+}
+
 function resolveThroughExports(
     exports: PackageExports,
     request: PackageSubpathRequest,
-    isRequire: boolean
+    { namesImporter, rejectsDirectory }: ExportsResolution
 ): string {
     const { specifier, directory, subpath, conditions, importerPath } = request;
     const { parentURL } = request;
@@ -85,15 +117,14 @@ function resolveThroughExports(
     const target = resolveExports(exports, exportsSubpath, {
         conditions,
         packageJsonPath: packageJsonPath(directory),
-        // Node's errors name the importer of an import, and not of a require()
         importer:
-            parentURL && !isRequire
+            parentURL && namesImporter
                 ? { path: importerPath, url: parentURL }
                 : undefined
     });
     const url = packageUrl(directory, target);
 
-    if (!isRequire && url.endsWith('/')) {
+    if (rejectsDirectory && url.endsWith('/')) {
         throw directoryImportError(url, importerPath);
     }
 
@@ -114,12 +145,19 @@ function resolveLegacyImport(
         return resolveLegacyMain(directory, main, importerPath);
     }
 
-    return resolveImportFile(packageUrl(directory, subpath), importerPath);
+    // A subpath that starts with `/` stays in the package, and loses the
+    // empty segment, which Node's realpath removes
+    const relativePath = `./${subpath}`.replaceAll(repeatedSlashPattern, '/');
+
+    return resolveImportFile(packageUrl(directory, relativePath), importerPath);
 }
 
 /**
  * Finds the entry point of a package without `exports` for an import: its
- * `main`, with the suffixes that Node tries, or its index file
+ * `main`, with the suffixes that Node tries, or its index file. As in Node, a
+ * suffix is tried on the path of `main`, and the file that's found is the URL
+ * of `main` with the suffix, which is another file where `main` ends with
+ * `/`, or is `.`, and can be missing.
  */
 function resolveLegacyMain(
     directory: string,
@@ -128,10 +166,12 @@ function resolveLegacyMain(
 ): string {
     const mainPath = main ? resolvePath(directory, main) : undefined;
 
-    if (mainPath) {
+    if (main && mainPath) {
         for (const suffix of legacyMainSuffixes) {
             if (isFile(`${mainPath}${suffix}`)) {
-                return pathToFileUrl(`${mainPath}${suffix}`);
+                const url = packageUrl(directory, mainWithSuffix(main, suffix));
+
+                return resolveImportFile(url, importerPath);
             }
         }
     }
@@ -147,6 +187,16 @@ function resolveLegacyMain(
         mainPath ?? joinPath(directory, 'index.js'),
         importerPath
     );
+}
+
+/**
+ * Appends a suffix to `main`, without the empty segment of `lib//index.js`,
+ * which Node's URL has, and its realpath removes
+ */
+function mainWithSuffix(main: string, suffix: string): string {
+    return main.endsWith('/') && suffix[0] === '/'
+        ? `${main}${suffix.slice(1)}`
+        : `${main}${suffix}`;
 }
 
 /**

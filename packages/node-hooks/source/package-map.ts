@@ -1,7 +1,7 @@
 import type { ResolveHookSync } from 'node:module';
 import path from 'node:path/posix';
 import process from 'node:process';
-import { moduleNotFoundError } from './internal/errors.ts';
+import { importerName, moduleNotFoundError } from './internal/errors.ts';
 import { isFile } from './internal/files.ts';
 import { PackageMap, type Importer } from './internal/package-map.ts';
 import { resolvePackageSubpath } from './internal/package-resolution.ts';
@@ -73,11 +73,15 @@ function importerOfFile(parentURL: string): Importer {
     return { path: filePath, directory: path.dirname(filePath) };
 }
 
-/** An entry point without a parent resolves from the working directory */
+/**
+ * An entry point without a parent resolves from the working directory, which
+ * errors name with a trailing slash, as Node's do
+ */
 function importerOfWorkingDirectory(): Importer {
-    const directory = normalizePath(process.cwd());
-
-    return { path: directory, directory };
+    return {
+        path: importerName(undefined),
+        directory: normalizePath(process.cwd())
+    };
 }
 
 /**

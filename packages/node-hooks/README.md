@@ -164,7 +164,9 @@ and resolve built-ins without it (see [Composing hooks](#composing-hooks)).
 Yarn's ES module loader:
 
 - Packages resolve through their `exports`, and subpath imports through the
-  `imports` of the importing package, as Node resolves them.
+  `imports` of the importing package, as Node resolves them. An `imports` target
+  that names a package resolves as Node imports the package, for a `require()`
+  too.
 - A package without `exports` resolves as Node resolves it in `node_modules`,
   and fails with Node's errors. An import takes the package's `main` or its
   index file.
@@ -176,7 +178,8 @@ Yarn's ES module loader:
   archives.
 
 A package that PnP's API doesn't know goes to the next hook, as do URLs, such as
-`data:` and `https:`.
+`data:` and `https:`, and an `imports` target that names a built-in module. So
+does what a module with such a URL imports, except a `file:` URL.
 
 It needs Yarn's runtime, loaded with `--require ./.pnp.cjs`.
 
@@ -230,17 +233,15 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
 - In a package without `exports`, Node warns with DEP0151 when an import takes
   the index file, and with DEP0128 when a `require()` takes it in place of a
   missing `main`. The hook doesn't.
-- The hook returns the file that `exports` or `imports` name without checking
-  that it exists. A missing file fails when it loads, with `ENOENT`, where Node
-  fails with `ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND`.
+- The hook returns the file that `exports` names, or that `imports` names for an
+  import, without checking that it exists. A missing file fails when it loads,
+  with `ENOENT`, where Node fails with `ERR_MODULE_NOT_FOUND` or
+  `MODULE_NOT_FOUND`. A `require()` of a subpath import checks the file, as Node
+  does.
 - Where an import fails as a missing file or a directory, Node's message
   suggests the file that `require()` would find, as in
   `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
 - On Windows, the messages name paths with forward slashes.
-- An `imports` target that names a package, such as
-  `"#dependency": "dependency"`, resolves as a path in the importing package,
-  rather than as the package. A target that names a built-in module goes to the
-  next hook.
 - An empty `imports` target fails with Node's codes, `ERR_MODULE_NOT_FOUND` on
   import and `MODULE_NOT_FOUND` on require, but with messages of its own.
 - Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in

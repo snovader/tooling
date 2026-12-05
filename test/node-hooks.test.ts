@@ -1735,7 +1735,14 @@ const exportsFixture: Record<string, Content> = {
             },
             '#invalid': '../outside.js',
             '#empty': '',
-            '#/internal': './internal/a.js'
+            '#/internal': './internal/a.js',
+            '#gone': './internal/gone.js',
+            // Targets that name packages, which resolve as imports do
+            '#dependency': 'legacy',
+            '#dependency/*': 'legacy/*',
+            '#dependency-missing': 'nomain',
+            '#dependency-directory': 'legacy/both',
+            '#self': 'exported/nested'
         }
     },
     ...Object.fromEntries(
@@ -1829,7 +1836,17 @@ const expectedImports = {
         : ['<exported>/internal/a.js', 'internal/a.js'],
     '#missing': ['ERR_PACKAGE_IMPORT_NOT_DEFINED', 'ERR_PACKAGE_IMPORT_NOT_DEFINED'],
     '#internal/': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
-    '#': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
+    '#': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER'],
+    // A require() checks that the file is there
+    '#gone': ['<exported>/internal/gone.js', 'MODULE_NOT_FOUND'],
+    // A package resolves as an import does, for a require() too, which takes
+    // the file without trying extensions, and then checks that it's there
+    '#dependency': ['<legacy>/lib/index.js', 'lib/index.js'],
+    '#dependency/file': ['<legacy>/file', 'MODULE_NOT_FOUND'],
+    '#dependency/file.js': ['<legacy>/file.js', 'file.js'],
+    '#dependency-missing': ['ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    '#dependency-directory': ['<legacy>/both', 'MODULE_NOT_FOUND'],
+    '#self': ['<exported>/nested-import.js', 'nested-require.js']
 };
 
 /** What a relative `require()` in the legacy package gives */
@@ -1914,10 +1931,33 @@ export default JSON.stringify(results);
     'nomain/package.json': { name: 'nomain', version: '1.0.0' },
     'typed-module/package.json': { name: 'typed-module', version: '1.0.0', type: 'module' },
     'typed-module/index.js': "export default 'index.js';\n",
-    'typed-module/file.js': "export default 'file.js';\n"
+    'typed-module/file.js': "export default 'file.js';\n",
+    // Node ignores a `main` that isn't a string
+    'arraymain/package.json': { name: 'arraymain', version: '1.0.0', main: ['lib.js'] },
+    'arraymain/index.js': exportedFile('index.js'),
+    'arraymain/lib.js': exportedFile('lib.js'),
+    // An import tries the suffixes on the path of `main`, and takes the URL
+    // of `main` with the suffix, which differ where `main` ends with `/` or `.`
+    'slashmain/package.json': { name: 'slashmain', version: '1.0.0', main: './lib/' },
+    'slashmain/lib.js': exportedFile('lib.js'),
+    'slashmain/lib/index.js': exportedFile('lib/index.js'),
+    'slashindex/package.json': { name: 'slashindex', version: '1.0.0', main: './lib/' },
+    'slashindex/lib/index.js': exportedFile('lib/index.js'),
+    'dotmain/package.json': { name: 'dotmain', version: '1.0.0', main: 'lib/.' },
+    'dotmain/lib.js': exportedFile('lib.js'),
+    'dotmain/lib/index.js': exportedFile('lib/index.js')
 };
 
-const legacyPackages = ['legacy', 'fallback', 'nomain', 'typed-module'];
+const legacyPackages = [
+    'legacy',
+    'fallback',
+    'nomain',
+    'typed-module',
+    'arraymain',
+    'slashmain',
+    'slashindex',
+    'dotmain'
+];
 
 /**
  * What `import.meta.resolve()`, an import, and a `require()` give: a URL, the
@@ -1949,6 +1989,12 @@ const expectedLegacy = {
     // A package's type doesn't change the search
     'typed-module': ['<typed-module>/index.js', 'index.js', 'object'],
     'typed-module/file': ['<typed-module>/file', 'ERR_MODULE_NOT_FOUND', 'object'],
+    // A subpath that starts with `/` stays in the package
+    'legacy//file.js': ['<legacy>/file.js', 'file.js', 'file.js'],
+    arraymain: ['<arraymain>/index.js', 'index.js', 'index.js'],
+    slashmain: ['<slashmain>/lib/.js', 'ERR_MODULE_NOT_FOUND', 'lib.js'],
+    slashindex: ['<slashindex>/lib/index.js', 'lib/index.js', 'lib/index.js'],
+    dotmain: ['<dotmain>/lib/..js', 'ERR_MODULE_NOT_FOUND', 'lib.js'],
     // Relative requests in the package
     'legacy/relative.cjs': ['<legacy>/relative.cjs', relativeRequires, relativeRequires],
     // An ES module that awaits can't be required
@@ -2085,7 +2131,7 @@ import { importMeta } from 'exported/probe';
 const { exports, imports } = JSON.parse(process.argv[2]);
 
 // A package's directory, as a path or a URL, which an install chooses
-const packageDirectory = /\\S*\\/node_modules\\/(exported|mixed-keys)\\//g;
+const packageDirectory = /\\S*\\/node_modules\\/(${['exported', 'mixed-keys', ...legacyPackages].join('|')})\\//g;
 const projectUrl = new URL('./', import.meta.url).href;
 const normalize = text =>
     text
@@ -2329,6 +2375,47 @@ test("PnP hooks resolve packages without exports as Node does without hooks, wit
     assert.deepEqual(hooked, withoutHints(resolveLegacyWithoutHooks()));
 });
 
+/**
+ * Imports specifiers from a `data:` module, which has no directory or
+ * package: file URLs, a package, and a relative path. Prints what each
+ * exports, or the error's code and message.
+ */
+const dataParentProbe = `const fileUrl = path => new URL(path, import.meta.url).href;
+const specifiers = [fileUrl('./legacy/file.js'), fileUrl('./missing.js'), 'legacy', './legacy/file.js'];
+
+const results = [];
+for (const specifier of specifiers) {
+    const source = \`export default (await import(\${JSON.stringify(specifier)})).default;\`;
+    try {
+        results.push((await import(\`data:text/javascript,\${encodeURIComponent(source)}\`)).default);
+    } catch ({ code, message }) {
+        results.push({ code, message });
+    }
+}
+console.log(JSON.stringify(results));
+`;
+
+test('PnP hooks resolve a file URL from a data: module, and leave the rest to Node, as Node does', () => {
+    writeFiles(pnpExportsProject, { 'data-parent.mjs': dataParentProbe });
+    const run = (args: string[]): unknown =>
+        nodeJson(['--require', './.pnp.cjs', ...args, 'data-parent.mjs'], {
+            cwd: pnpExportsProject
+        });
+
+    const hooked = run(['--import', './register.mjs']) as LegacyResult[];
+
+    assert.deepEqual(
+        hooked.map(result => (typeof result === 'string' ? result : result.code)),
+        [
+            'file.js',
+            'ERR_MODULE_NOT_FOUND',
+            'ERR_UNSUPPORTED_RESOLVE_REQUEST',
+            'ERR_UNSUPPORTED_RESOLVE_REQUEST'
+        ]
+    );
+    assert.deepEqual(hooked, run([]));
+});
+
 /** A case for the package-map resolve hook, which `packageMapProbe` runs */
 interface PackageMapProbe {
     windows: boolean;
@@ -2336,7 +2423,10 @@ interface PackageMapProbe {
     nodeOptions?: string;
     files: Record<string, unknown>;
     specifier: string;
-    parentURL: string;
+    /** Missing for an entry point */
+    parentURL?: string;
+    /** Whether an error prints its message as well as its code */
+    withMessage?: boolean;
 }
 
 /**
@@ -2346,7 +2436,7 @@ interface PackageMapProbe {
  */
 const packageMapProbe = `import fs from 'node:fs';
 
-const { windows, cwd, nodeOptions, files, specifier, parentURL } = JSON.parse(process.argv[2]);
+const { windows, cwd, nodeOptions, files, specifier, parentURL, withMessage } = JSON.parse(process.argv[2]);
 
 if (windows !== (process.platform === 'win32')) {
     Object.defineProperty(process, 'platform', { value: windows ? 'win32' : 'linux' });
@@ -2369,7 +2459,7 @@ try {
     const { url } = resolve(specifier, context, () => ({ url: 'next' }));
     console.log(JSON.stringify({ url }));
 } catch (error) {
-    console.log(JSON.stringify({ error: error.code }));
+    console.log(JSON.stringify({ error: error.code, ...(withMessage && { message: error.message }) }));
 }
 `;
 
@@ -2511,6 +2601,36 @@ const packageMapPathCases: PackageMapPathCase[] = [
             parentURL: 'file:///back%5Cslash/a.js'
         },
         expected: { url: 'file:///back%5Cslash/node_modules/dependency/index.js' }
+    },
+    {
+        name: 'POSIX paths: package-map resolve names the working directory with a trailing slash where there is no parent, as Node does',
+        probe: {
+            windows: false,
+            cwd: '/project',
+            files: rootWithDependency('/project'),
+            specifier: 'undeclared',
+            withMessage: true
+        },
+        expected: {
+            error: 'ERR_MODULE_NOT_FOUND',
+            message: "Cannot find package 'undeclared' imported from /project/"
+        }
+    },
+    {
+        name: 'POSIX paths: package-map resolve tries suffixes on the path of a main of `.`, and fails where the URL of the main with the suffix is missing, as Node does',
+        probe: {
+            windows: false,
+            cwd: '/project',
+            files: {
+                ...rootWithDependency('/project'),
+                '/project/node_modules/dependency/package.json': { main: '.' },
+                '/project/node_modules/dependency.js': '',
+                '/project/node_modules/dependency/index.js': ''
+            },
+            specifier: 'dependency',
+            parentURL: 'file:///project/a.js'
+        },
+        expected: { error: 'ERR_MODULE_NOT_FOUND' }
     }
 ];
 
