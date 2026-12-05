@@ -43,6 +43,12 @@ const packageCache = new Map<string, PackageData | false>();
 // A scheme, such as `node:` or `data:`, or a Windows drive's letter
 const urlSchemePattern = /^[A-Za-z][\w+.-]*:/;
 
+// A relative path that a URL keeps as it is after an optional `./`: segments
+// of characters that a URL doesn't encode, none of them empty, `.`, or `..`,
+// which a URL resolves, and the last of them empty for a directory
+const plainRelativePathPattern =
+    /^(?:\.\/)?(?:(?!\.{1,2}\/)[\w.-]+\/)*(?!\.{1,2}$)[\w.-]*$/;
+
 /**
  * Whether a specifier names a package: not a path, a URL, a subpath import,
  * or a built-in module
@@ -81,9 +87,22 @@ export function parsePackageRequest(specifier: string): PackageRequest {
     };
 }
 
-/** The URL of a path relative to a package's directory */
+/**
+ * The URL of a path relative to a package's directory, which has no `.` or
+ * `..` segments, as a URL's path has none
+ */
 export function packageUrl(directory: string, relativePath: string): string {
-    return new URL(relativePath, pathToFileUrl(`${directory}/`)).href;
+    const directoryUrl = pathToFileUrl(`${directory}/`);
+
+    // The hooks resolve every package's file here, so a plain path is
+    // appended rather than parsed as a URL
+    if (plainRelativePathPattern.test(relativePath)) {
+        const start = relativePath.startsWith('./') ? 2 : 0;
+
+        return `${directoryUrl}${relativePath.slice(start)}`;
+    }
+
+    return new URL(relativePath, directoryUrl).href;
 }
 
 /** The path of a directory's package.json, a path with forward slashes */
