@@ -1,26 +1,20 @@
 // Resolves a bare specifier's subpath once a hook has found the package's
 // directory, through Yarn PnP's API or a package map, as Node resolves it in
 // node_modules: through the package's `exports`, or without them as
-// lib/internal/modules/esm/resolve.js does for an import, in legacyMainResolve
-// and finalizeResolution, and as lib/internal/modules/cjs/loader.js does for a
-// `require()`, in Module._findPath and tryPackage.
+// lib/internal/modules/esm/resolve.js does for an import, in
+// legacyMainResolve, and as lib/internal/modules/cjs/loader.js does for a
+// `require()`.
 
-import {
-    directoryImportError,
-    importNotFoundError,
-    invalidMainError,
-    requireNotFoundError
-} from './errors.ts';
+import { directoryImportError, importNotFoundError } from './errors.ts';
 import { resolveExports, type PackageExports } from './exports.ts';
-import { isFile, pathKind } from './files.ts';
-import { packageJsonPath, packageUrl, readPackage } from './packages.ts';
 import {
-    fileUrlToPath,
-    joinPath,
-    pathToFileUrl,
-    resolvePath,
-    trimTrailingSlash
-} from './url.ts';
+    namesDirectory,
+    resolveImportFile,
+    resolveRequireFile
+} from './file-resolution.ts';
+import { isFile } from './files.ts';
+import { packageJsonPath, packageUrl, readPackage } from './packages.ts';
+import { joinPath, pathToFileUrl, resolvePath } from './url.ts';
 
 /** A bare specifier whose package's directory a hook has found */
 export interface PackageSubpathRequest {
@@ -41,9 +35,6 @@ export interface PackageSubpathRequest {
     parentURL: string | undefined;
 }
 
-// The extensions that require() tries, the keys of Module._extensions
-const requireExtensions = ['.js', '.json', '.node'];
-
 // What an import of a package without `exports` tries after its `main`
 const legacyMainSuffixes = [
     '',
@@ -55,10 +46,6 @@ const legacyMainSuffixes = [
     '/index.node'
 ];
 const indexFiles = ['index.js', 'index.json', 'index.node'];
-
-// A request that names a directory, which require() doesn't try as a file:
-// the package's root, or one that ends with `/`, `/.`, or `/..`
-const directoryRequestPattern = /(?:^|\/)\.{0,2}$/;
 
 /**
  * Resolves a subpath of a package whose directory is known, to a URL, as
@@ -127,19 +114,7 @@ function resolveLegacyImport(
         return resolveLegacyMain(directory, main, importerPath);
     }
 
-    const url = packageUrl(directory, subpath);
-    const filePath = fileUrlToPath(url);
-
-    switch (pathKind(trimTrailingSlash(filePath))) {
-        case 'file':
-            return url;
-
-        case 'directory':
-            throw directoryImportError(url, importerPath);
-
-        default:
-            throw importNotFoundError(filePath, importerPath, url);
-    }
+    return resolveImportFile(packageUrl(directory, subpath), importerPath);
 }
 
 /**
@@ -177,64 +152,15 @@ function resolveLegacyMain(
 /**
  * Resolves a `require()` of a package without `exports`: the file that the
  * subpath names, then the file with an extension, then the directory's
- * `main` or index file
+ * `main` or index file. The package's root is a directory.
  */
 function resolveRequire(request: PackageSubpathRequest): string {
     const { specifier, directory, subpath, importerPath } = request;
-    const basePath = subpath ? resolvePath(directory, subpath) : directory;
-    const kind = pathKind(basePath);
 
-    let filePath: string | undefined;
-
-    if (!directoryRequestPattern.test(subpath)) {
-        filePath = kind === 'file' ? basePath : findWithExtension(basePath);
-    }
-
-    if (!filePath && kind === 'directory') {
-        filePath = resolveDirectory(basePath, specifier);
-    }
-
-    if (!filePath) {
-        throw requireNotFoundError(specifier, importerPath);
-    }
-
-    return pathToFileUrl(filePath);
-}
-
-/**
- * Finds the file of a directory that `require()` names: the `main` of its
- * package.json, with an extension or an index file, or else its own index
- * file. Throws where the `main` and the index file are both missing.
- */
-function resolveDirectory(
-    directory: string,
-    specifier: string
-): string | undefined {
-    const main = readPackage(directory)?.main;
-    if (!main) {
-        return findWithExtension(joinPath(directory, 'index'));
-    }
-
-    const mainPath = resolvePath(directory, main);
-    const filePath =
-        (isFile(mainPath) ? mainPath : undefined) ??
-        findWithExtension(mainPath) ??
-        findWithExtension(joinPath(mainPath, 'index')) ??
-        findWithExtension(joinPath(directory, 'index'));
-
-    if (!filePath) {
-        throw invalidMainError(mainPath, packageJsonPath(directory), specifier);
-    }
-
-    return filePath;
-}
-
-function findWithExtension(basePath: string): string | undefined {
-    for (const extension of requireExtensions) {
-        if (isFile(`${basePath}${extension}`)) {
-            return `${basePath}${extension}`;
-        }
-    }
-
-    return undefined;
+    return resolveRequireFile({
+        basePath: subpath ? resolvePath(directory, subpath) : directory,
+        specifier,
+        namesDirectory: namesDirectory(subpath),
+        importerPath
+    });
 }

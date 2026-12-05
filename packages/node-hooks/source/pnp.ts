@@ -5,10 +5,15 @@ import module, {
     type ModuleFormat,
     type ResolveHookSync
 } from 'node:module';
+import path from 'node:path/posix';
 import process from 'node:process';
 import { moduleNotFoundError } from './internal/errors.ts';
 import { resolveImports, type ImportingModule } from './internal/exports.ts';
-import { isFile } from './internal/files.ts';
+import {
+    namesDirectory,
+    resolveImportFile,
+    resolveRequireFile
+} from './internal/file-resolution.ts';
 import { resolvePackageSubpath } from './internal/package-resolution.ts';
 import {
     getFileFormat,
@@ -21,12 +26,13 @@ import {
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
-    extnameFromUrl,
     fileUrlToPath,
     isFileUrl,
     isRelativeOrAbsoluteSpecifier,
     normalizePath,
-    pathToFileUrl
+    pathRootLength,
+    pathToFileUrl,
+    resolvePath
 } from './internal/url.ts';
 
 interface PnpApi {
@@ -43,9 +49,9 @@ const findPnpApi = (
 /**
  * Resolves packages with Yarn PnP's API, and their subpaths as Node does,
  * through the `exports` of their package.json or without them. Resolves the
- * `imports` of the importer's package.json, and relative paths without an
- * extension as CommonJS does. Defers to the next hook a package that PnP
- * doesn't know, URLs, and what it can't resolve.
+ * `imports` of the importer's package.json, and paths, as Node does, through
+ * `fs`, which reads Yarn's archives. Defers to the next hook a package that
+ * PnP doesn't know, and URLs.
  */
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     if (isBuiltin(specifier)) {
@@ -59,7 +65,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     let resolved: string | undefined;
 
     if (isRelativeOrAbsoluteSpecifier(specifier)) {
-        resolved = resolveWithExtension(new URL(specifier, issuer).href);
+        resolved = resolveFile(specifier, issuer, context);
     } else if (specifier[0] === '#') {
         resolved = resolvePrivateRequest(specifier, issuer, conditions);
     } else if (isBareSpecifier(specifier)) {
@@ -186,51 +192,44 @@ function resolvePrivateRequest(
     return packageUrl(pkg.directory, resolvedImport);
 }
 
-const blessedExtensions = new Set([
-    '.cjs',
-    '.cts',
-    '.js',
-    '.json',
-    '.mjs',
-    '.mts',
-    '.node',
-    '.ts',
-    '.tsx',
-    '.wasm'
-]);
+/**
+ * Resolves a relative or absolute path, or a file URL: for an import, the
+ * file that it names, and for a `require()`, with the search of CommonJS
+ */
+function resolveFile(
+    specifier: string,
+    issuer: string,
+    { parentURL, conditions }: Parameters<ResolveHookSync>[1]
+): string {
+    const importerPath = fileUrlToPath(issuer);
 
-const extensions = ['.js', '.ts', '.json'];
-
-function resolveWithExtension(urlString: string): string | undefined {
-    if (blessedExtensions.has(extnameFromUrl(urlString))) {
-        return urlString;
+    if (!conditions.includes('require')) {
+        return resolveImportFile(new URL(specifier, issuer).href, importerPath);
     }
 
-    const format = getFileFormat(urlString);
-    if (format === 'module') {
-        return urlString;
+    return resolveRequireFile({
+        basePath: requirePath(specifier, parentURL),
+        specifier,
+        namesDirectory: namesDirectory(specifier),
+        importerPath
+    });
+}
+
+/**
+ * The path that a `require()` names, which CommonJS reads as a path rather
+ * than as a URL, relative to the importing file's directory
+ */
+function requirePath(specifier: string, parentURL: string | undefined): string {
+    if (isFileUrl(specifier)) {
+        return fileUrlToPath(specifier);
     }
 
-    const filePath = fileUrlToPath(urlString);
-    if (isFile(filePath)) {
-        return urlString;
-    }
+    const directory = parentURL
+        ? path.dirname(fileUrlToPath(parentURL))
+        : normalizePath(process.cwd());
 
-    const endsWithSlash = filePath.at(-1) === '/';
-
-    if (!endsWithSlash) {
-        for (const extension of extensions) {
-            const maybeFilePath = `${filePath}${extension}`;
-            if (isFile(maybeFilePath)) {
-                return pathToFileUrl(maybeFilePath);
-            }
-        }
-    }
-
-    for (const extension of extensions) {
-        const maybeFilePath = `${filePath}/index${extension}`;
-        if (isFile(maybeFilePath)) {
-            return pathToFileUrl(maybeFilePath);
-        }
-    }
+    // An absolute path starts at the root of the importer's drive or share
+    return specifier[0] === '/'
+        ? resolvePath(directory.slice(0, pathRootLength(directory)), specifier)
+        : resolvePath(directory, specifier);
 }

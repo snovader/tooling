@@ -167,11 +167,11 @@ Yarn's ES module loader:
   `imports` of the importing package, as Node resolves them.
 - A package without `exports` resolves as Node resolves it in `node_modules`,
   and fails with Node's errors. An import takes the package's `main` or its
-  index file, and a subpath as the file that it names. A `require()` tries the
-  file, then the extensions `.js`, `.json`, and `.node`, and then a directory's
-  `main` and index file.
-- Outside an ES module package, a relative path without an extension tries
-  `.js`, `.ts`, `.json`, and `index` files.
+  index file.
+- A path, or a subpath of a package without `exports`, resolves as Node resolves
+  it. An import takes the file that it names, without trying extensions. A
+  `require()` tries the file, then the extensions `.js`, `.json`, and `.node`,
+  and then a directory's `main` and index file.
 - Files are read through `fs`, which Yarn's runtime patches to read its zip
   archives.
 
@@ -236,10 +236,6 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
 - Where an import fails as a missing file or a directory, Node's message
   suggests the file that `require()` would find, as in
   `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
-- A relative path without an extension tries `.js`, `.ts`, `.json`, and `index`
-  files, for an import and for a `require()`, except in an ES module package.
-  Node tries none for an import, and `.js`, `.json`, `.node`, and a directory's
-  `main` for a `require()`.
 - On Windows, the messages name paths with forward slashes.
 - An `imports` target that names a package, such as
   `"#dependency": "dependency"`, resolves as a path in the importing package,
@@ -380,14 +376,14 @@ Node runs the hooks registered last first. Each hook either handles a module
 itself, or passes it to the next hook with `nextResolve` or `nextLoad`. What it
 handles, the hooks after it don't see:
 
-| Hook                  | Handles                                   | Passes on                               |
-| --------------------- | ----------------------------------------- | --------------------------------------- |
-| TypeScript `load`     | none; strips the result                   | every module                            |
-| bytes `load`          | imports of the `bytes` type               | other imports                           |
-| cache `resolve`       | built-ins, what it resolved               | a first resolution                      |
-| PnP `resolve`         | built-ins, PnP's packages, files it finds | other packages, URLs, other files       |
-| PnP `load`            | files of a known format                   | other URLs                              |
-| package-map `resolve` | bare specifiers, through the map          | other specifiers, and all without a map |
+| Hook                  | Handles                          | Passes on                               |
+| --------------------- | -------------------------------- | --------------------------------------- |
+| TypeScript `load`     | none; strips the result          | every module                            |
+| bytes `load`          | imports of the `bytes` type      | other imports                           |
+| cache `resolve`       | built-ins, what it resolved      | a first resolution                      |
+| PnP `resolve`         | built-ins, PnP's packages, paths | other packages, URLs                    |
+| PnP `load`            | files of a known format          | other URLs                              |
+| package-map `resolve` | bare specifiers, through the map | other specifiers, and all without a map |
 
 A hook that changes the TypeScript of a module, such as one that moves calls
 above its imports, runs on either side of the TypeScript hook:

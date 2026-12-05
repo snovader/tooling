@@ -33,6 +33,8 @@ interface PathProbe {
     files: Record<string, unknown>;
     specifier: string;
     parentURL: string;
+    /** `['node', 'import']` unless given */
+    conditions?: string[];
 }
 
 interface PathCase {
@@ -680,7 +682,7 @@ test("bytes hook leaves a missing file to Node's resolution, which reports it", 
  */
 const pathProbe = `import fs from 'node:fs';
 
-const { windows, files, specifier, parentURL } = JSON.parse(process.argv[2]);
+const { windows, files, specifier, parentURL, conditions } = JSON.parse(process.argv[2]);
 
 if (windows !== (process.platform === 'win32')) {
     Object.defineProperty(process, 'platform', { value: windows ? 'win32' : 'linux' });
@@ -695,10 +697,19 @@ fs.readFileSync = path => {
     }
     return JSON.stringify(files[path]);
 };
-fs.statSync = path => (Object.hasOwn(files, path) ? { isFile: () => true } : undefined);
+// A path above a file is a directory
+fs.statSync = path => {
+    if (Object.hasOwn(files, path)) {
+        return { isFile: () => true, isDirectory: () => false };
+    }
+    if (Object.keys(files).some(file => file.startsWith(\`\${path}/\`))) {
+        return { isFile: () => false, isDirectory: () => true };
+    }
+    return undefined;
+};
 
 try {
-    const context = { parentURL, conditions: ['node', 'import'] };
+    const context = { parentURL, conditions: conditions ?? ['node', 'import'] };
     const { url, format } = resolve(specifier, context, () => ({ url: 'next' }));
     console.log(JSON.stringify({ url, format, reads }));
 } catch (error) {
@@ -719,7 +730,7 @@ const pathCases: PathCase[] = [
         name: 'Windows paths: PnP resolve reads package.json up to the drive root, not the working directory',
         probe: {
             windows: true,
-            files: workingDirectoryPackage,
+            files: { ...workingDirectoryPackage, 'C:/outside/b.js': '' },
             specifier: './b.js',
             parentURL: 'file:///C:/outside/a.js'
         },
@@ -733,7 +744,7 @@ const pathCases: PathCase[] = [
         name: "Windows paths: PnP resolve reads package.json up to a UNC share's root, not the working directory",
         probe: {
             windows: true,
-            files: workingDirectoryPackage,
+            files: { ...workingDirectoryPackage, '//server/share/dir/b.js': '' },
             specifier: './b.js',
             parentURL: 'file://server/share/dir/a.js'
         },
@@ -754,44 +765,82 @@ const pathCases: PathCase[] = [
         expected: { error: 'ERR_INVALID_FILE_URL_PATH', reads: [] }
     },
     {
-        name: 'Windows paths: PnP resolve finds a file without an extension on a UNC share',
+        name: 'Windows paths: PnP resolve finds a file without an extension for require() on a UNC share',
         probe: {
             windows: true,
             files: {
                 '//server/share/project/package.json': { type: 'commonjs' },
-                '//server/share/project/value.ts': ''
+                '//server/share/project/value.js': ''
             },
             specifier: './value',
-            parentURL: 'file://server/share/project/a.js'
+            parentURL: 'file://server/share/project/a.js',
+            conditions: ['node', 'require']
         },
         expected: {
-            url: 'file://server/share/project/value.ts',
-            format: 'commonjs-typescript',
+            url: 'file://server/share/project/value.js',
+            format: 'commonjs',
             reads: ['//server/share/project/package.json']
         }
     },
     {
-        name: 'Windows paths: PnP resolve finds a file without an extension in a percent-encoded drive path',
+        name: "Windows paths: PnP resolve finds a directory's main for require() on a UNC share",
+        probe: {
+            windows: true,
+            files: {
+                '//server/share/project/lib/package.json': { main: '../src/main' },
+                '//server/share/project/src/main.js': ''
+            },
+            specifier: '/project/lib',
+            parentURL: 'file://server/share/project/a.js',
+            conditions: ['node', 'require']
+        },
+        expected: {
+            url: 'file://server/share/project/src/main.js',
+            format: 'commonjs',
+            reads: [
+                '//server/share/project/lib/package.json',
+                '//server/share/project/src/package.json',
+                '//server/share/project/package.json',
+                '//server/share/package.json'
+            ]
+        }
+    },
+    {
+        name: 'Windows paths: PnP resolve finds a file without an extension for require() in a percent-encoded drive path',
         probe: {
             windows: true,
             files: {
                 'C:/with space/package.json': { type: 'commonjs' },
-                'C:/with space/value.ts': ''
+                'C:/with space/value.json': ''
             },
             specifier: './value',
-            parentURL: 'file:///C:/with%20space/a.js'
+            parentURL: 'file:///C:/with%20space/a.js',
+            conditions: ['node', 'require']
         },
         expected: {
-            url: 'file:///C:/with%20space/value.ts',
-            format: 'commonjs-typescript',
-            reads: ['C:/with space/package.json']
+            url: 'file:///C:/with%20space/value.json',
+            format: 'json',
+            reads: []
         }
+    },
+    {
+        name: 'Windows paths: PnP resolve imports a file by its exact path, without trying extensions',
+        probe: {
+            windows: true,
+            files: {
+                'C:/project/package.json': { type: 'commonjs' },
+                'C:/project/value.ts': ''
+            },
+            specifier: './value',
+            parentURL: 'file:///C:/project/a.js'
+        },
+        expected: { error: 'ERR_MODULE_NOT_FOUND', reads: [] }
     },
     {
         name: 'POSIX paths: PnP resolve keeps a first directory named like a Windows drive',
         probe: {
             windows: false,
-            files: workingDirectoryPackage,
+            files: { ...workingDirectoryPackage, '/C:/outside/b.js': '' },
             specifier: './b.js',
             parentURL: 'file:///C:/outside/a.js'
         },
@@ -807,7 +856,8 @@ const pathCases: PathCase[] = [
             windows: false,
             files: { '/project/back\\slash/value.js': '' },
             specifier: './value',
-            parentURL: 'file:///project/back%5Cslash/a.js'
+            parentURL: 'file:///project/back%5Cslash/a.js',
+            conditions: ['node', 'require']
         },
         expected: {
             url: 'file:///project/back%5Cslash/value.js',
@@ -1782,6 +1832,39 @@ const expectedImports = {
     '#': ['ERR_INVALID_MODULE_SPECIFIER', 'ERR_INVALID_MODULE_SPECIFIER']
 };
 
+/** What a relative `require()` in the legacy package gives */
+const expectedRelativeRequires = {
+    './file': 'file.js',
+    // A JSON file that no require() loaded before: Node 24.12 to 24.15 fail
+    // with ERR_INTERNAL_ASSERTION where a CommonJS module whose source a load
+    // hook gave requires one that was
+    './config': 'config.json',
+    './script': 'MODULE_NOT_FOUND',
+    './addon': 'ERR_DLOPEN_FAILED',
+    './missing.js': 'MODULE_NOT_FOUND',
+    './both': 'both.js',
+    './both/': 'both/index.js',
+    './sub': 'sub/entry.js',
+    './broken': 'MODULE_NOT_FOUND',
+    './indexed': 'indexed/index.js',
+    '.': 'lib/index.js',
+    './lib/../file.js': 'file.js'
+};
+
+/** What a relative import in the legacy package gives, without extensions */
+const expectedRelativeImports = {
+    './file': 'ERR_MODULE_NOT_FOUND',
+    './file.js': 'file.js',
+    './script': 'ERR_MODULE_NOT_FOUND',
+    './missing.js': 'ERR_MODULE_NOT_FOUND',
+    './both': 'ERR_UNSUPPORTED_DIR_IMPORT',
+    './both/': 'ERR_UNSUPPORTED_DIR_IMPORT',
+    './lib/': 'ERR_UNSUPPORTED_DIR_IMPORT'
+};
+
+const relativeRequires = JSON.stringify(Object.entries(expectedRelativeRequires));
+const relativeImports = JSON.stringify(Object.entries(expectedRelativeImports));
+
 /**
  * Packages without `exports`, whose files export their own paths: a `main`
  * that names a directory, files with and without extensions, a file and a
@@ -1792,6 +1875,7 @@ const legacyFixture: Record<string, Content> = {
     'legacy/lib/index.js': exportedFile('lib/index.js'),
     'legacy/file.js': exportedFile('file.js'),
     'legacy/data.json': '"data.json"\n',
+    'legacy/config.json': '"config.json"\n',
     'legacy/script.ts': exportedFile('script.ts'),
     // Not an addon, which require() fails to load once it resolves it
     'legacy/addon.node': 'addon\n',
@@ -1801,6 +1885,30 @@ const legacyFixture: Record<string, Content> = {
     'legacy/sub/entry.js': exportedFile('sub/entry.js'),
     'legacy/broken/package.json': { main: 'gone.js' },
     'legacy/indexed/index.js': exportedFile('indexed/index.js'),
+    // What relative requests in the package give: a file's path or a code
+    'legacy/relative.cjs': `const attempt = load => {
+    try {
+        return load();
+    } catch (error) {
+        return error.code;
+    }
+};
+const requests = ${JSON.stringify(Object.keys(expectedRelativeRequires))};
+module.exports = JSON.stringify(requests.map(request => [request, attempt(() => require(request))]));
+`,
+    'legacy/relative.mjs': `const attempt = async load => {
+    try {
+        return (await load()).default;
+    } catch (error) {
+        return error.code;
+    }
+};
+const results = [];
+for (const request of ${JSON.stringify(Object.keys(expectedRelativeImports))}) {
+    results.push([request, await attempt(() => import(request))]);
+}
+export default JSON.stringify(results);
+`,
     'fallback/package.json': { name: 'fallback', version: '1.0.0', main: 'gone.js' },
     'fallback/index.js': exportedFile('index.js'),
     'nomain/package.json': { name: 'nomain', version: '1.0.0' },
@@ -1840,7 +1948,11 @@ const expectedLegacy = {
     nomain: ['ERR_MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
     // A package's type doesn't change the search
     'typed-module': ['<typed-module>/index.js', 'index.js', 'object'],
-    'typed-module/file': ['<typed-module>/file', 'ERR_MODULE_NOT_FOUND', 'object']
+    'typed-module/file': ['<typed-module>/file', 'ERR_MODULE_NOT_FOUND', 'object'],
+    // Relative requests in the package
+    'legacy/relative.cjs': ['<legacy>/relative.cjs', relativeRequires, relativeRequires],
+    // An ES module that awaits can't be required
+    'legacy/relative.mjs': ['<legacy>/relative.mjs', relativeImports, 'ERR_REQUIRE_ASYNC_MODULE']
 };
 
 /**
