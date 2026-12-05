@@ -6,13 +6,14 @@ import module, {
     type ResolveHookSync
 } from 'node:module';
 import process from 'node:process';
+import { moduleNotFoundError } from './internal/errors.ts';
 import { resolveImports, type ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
     exportsSubpath,
     getFileFormat,
-    moduleNotFoundError,
     packageJsonPath,
+    packageUrl,
     parsePackageRequest,
     readPackage,
     readPackageScope,
@@ -142,8 +143,7 @@ function resolveRequest(
         return;
     }
 
-    const url = new URL(resolvedImport, pathToFileUrl(`${unqualified}/`));
-    return url.href;
+    return packageUrl(unqualified, resolvedImport);
 }
 
 function importingModule(issuer: string): ImportingModule {
@@ -197,8 +197,7 @@ function resolvePrivateRequest(
         return;
     }
 
-    const url = new URL(resolvedImport, pathToFileUrl(`${pkg.directory}/`));
-    return url.href;
+    return packageUrl(pkg.directory, resolvedImport);
 }
 
 const blessedExtensions = new Set([

@@ -1,6 +1,11 @@
 import { isBuiltin, type ResolveHookSync } from 'node:module';
 import path from 'node:path/posix';
 import process from 'node:process';
+import {
+    importNotFoundError,
+    moduleNotFoundError,
+    nodeError
+} from './internal/errors.ts';
 import type { ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
 import {
@@ -10,16 +15,17 @@ import {
 } from './internal/package-map.ts';
 import {
     exportsSubpath,
-    moduleNotFoundError,
+    packageUrl,
     readPackage,
     resolvePackageExports
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
     fileUrlToPath,
+    findUp,
     isFileUrl,
+    joinPath,
     normalizePath,
-    pathRootLength,
     pathToFileUrl
 } from './internal/url.ts';
 
@@ -145,7 +151,7 @@ function resolveInPackage(
         // `main`, which a trailing slash keeps to the package's directory
         return nextResolve(`${directory}/${subpath}`, context);
     } else if (subpath || namesDirectory) {
-        url = new URL(subpath, pathToFileUrl(`${directory}/`)).href;
+        url = packageUrl(directory, subpath);
     } else {
         url = resolveLegacyMain(directory, pkg?.main, importer);
     }
@@ -169,23 +175,20 @@ function resolveLegacyMain(
     main: string | undefined,
     importer: Importer
 ): string {
-    const directoryUrl = pathToFileUrl(`${directory}/`);
     const candidates = main
         ? [...mainSuffixes.map(suffix => `./${main}${suffix}`), ...indexFiles]
         : indexFiles;
 
     for (const candidate of candidates) {
-        const url = new URL(candidate, directoryUrl).href;
+        const url = packageUrl(directory, candidate);
         if (isFile(fileUrlToPath(url))) {
             return url;
         }
     }
 
-    throw Object.assign(
-        new Error(
-            `Cannot find package '${main ? `${directory}/${main}` : directory}' imported from ${importer.path}`
-        ),
-        { code: 'ERR_MODULE_NOT_FOUND' }
+    throw importNotFoundError(
+        main ? `${directory}/${main}` : directory,
+        importer.path
     );
 }
 
@@ -194,11 +197,10 @@ function resolveLegacyMain(
  * `import.meta.resolve()` gives, as Node's error does.
  */
 function directoryImportError(url: string, importer: Importer): Error {
-    return Object.assign(
-        new Error(
-            `Directory import '${fileUrlToPath(url)}' is not supported resolving ES modules imported from ${importer.path}`
-        ),
-        { code: 'ERR_UNSUPPORTED_DIR_IMPORT', url }
+    return nodeError(
+        'ERR_UNSUPPORTED_DIR_IMPORT',
+        `Directory import '${fileUrlToPath(url)}' is not supported resolving ES modules imported from ${importer.path}`,
+        { properties: { url } }
     );
 }
 
@@ -294,19 +296,9 @@ function splitNodeOptions(nodeOptions: string): string[] {
 }
 
 function findNearestMapFile(directory: string): string | undefined {
-    const rootLength = pathRootLength(directory);
-    let current = directory;
+    return findUp(directory, current => {
+        const mapPath = joinPath(current, mapFileName);
 
-    while (true) {
-        const mapPath = `${current === '/' ? '' : current}/${mapFileName}`;
-        if (isFile(mapPath)) {
-            return mapPath;
-        }
-
-        const parent = path.dirname(current);
-        if (parent === current || parent.length < rootLength) {
-            return;
-        }
-        current = parent;
-    }
+        return isFile(mapPath) ? mapPath : undefined;
+    });
 }

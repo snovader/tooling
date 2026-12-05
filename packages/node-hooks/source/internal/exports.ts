@@ -4,6 +4,8 @@
 // reads no files: the callers read package.json, and turn the target that it
 // gives into a URL in the package's directory.
 
+import { nodeError } from './errors.ts';
+
 /**
  * A target of `exports` or `imports`: a path, a list of fallbacks, conditions
  * that select a target, or null, which excludes the request
@@ -526,11 +528,11 @@ function importedFrom({ importer }: PackageResolveContext): string {
 
 /** An error with Node's code, and its class: TypeError for two of them */
 function packageError(code: PackageErrorCode, message: string): Error {
-    const error =
+    const isTypeError =
         code === 'ERR_INVALID_MODULE_SPECIFIER' ||
-        code === 'ERR_PACKAGE_IMPORT_NOT_DEFINED'
-            ? new TypeError(message)
-            : new Error(message);
+        code === 'ERR_PACKAGE_IMPORT_NOT_DEFINED';
 
-    return Object.assign(error, { code });
+    return nodeError(code, message, {
+        errorClass: isTypeError ? TypeError : Error
+    });
 }

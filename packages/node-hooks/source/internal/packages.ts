@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import type { ModuleFormat, ResolveFnOutput } from 'node:module';
-import path from 'node:path/posix';
 import {
     resolveExports,
     type ImportingModule,
@@ -10,7 +9,9 @@ import {
 import {
     extnameFromUrl,
     fileUrlToPath,
-    pathRootLength,
+    findUp,
+    joinPath,
+    parentDirectory,
     pathToFileUrl
 } from './url.ts';
 
@@ -83,13 +84,17 @@ export function resolvePackageExports(
         importer
     });
 
-    return new URL(target, pathToFileUrl(`${directory}/`)).href;
+    return packageUrl(directory, target);
+}
+
+/** The URL of a path relative to a package's directory */
+export function packageUrl(directory: string, relativePath: string): string {
+    return new URL(relativePath, pathToFileUrl(`${directory}/`)).href;
 }
 
 /** The path of a directory's package.json, a path with forward slashes */
 export function packageJsonPath(directory: string): string {
-    // path.join would turn the // of a UNC share into /
-    return `${directory === '/' ? '' : directory}/package.json`;
+    return joinPath(directory, 'package.json');
 }
 
 /**
@@ -97,27 +102,17 @@ export function packageJsonPath(directory: string): string {
  * `node_modules` directory.
  */
 export function readPackageScope(urlString: string): PackageData | undefined {
-    let currentPath = fileUrlToPath(urlString);
-    // Past a Windows drive's root, path.dirname gives the relative "."
-    const rootLength = pathRootLength(currentPath);
-
-    while (true) {
-        const dirname = path.dirname(currentPath);
-        if (
-            dirname === currentPath ||
-            dirname.length < rootLength ||
-            dirname.endsWith('/node_modules')
-        ) {
-            return;
-        }
-
-        const packageData = readPackage(dirname);
-        if (packageData) {
-            return packageData;
-        }
-
-        currentPath = dirname;
+    const directory = parentDirectory(fileUrlToPath(urlString));
+    if (directory === undefined) {
+        return undefined;
     }
+
+    return findUp(directory, readScopeDirectory) ?? undefined;
+}
+
+/** A directory's package, or null at a `node_modules` directory, which stops */
+function readScopeDirectory(directory: string): PackageData | null | undefined {
+    return directory.endsWith('/node_modules') ? null : readPackage(directory);
 }
 
 /** Reads the package.json in a directory, a path with forward slashes */
@@ -186,32 +181,6 @@ export function getFileFormat(urlString: string): ModuleFormat | null {
         default:
             return readPackageScope(urlString)?.type ?? 'commonjs';
     }
-}
-
-/**
- * Node's error for a package that it can't find: `ERR_MODULE_NOT_FOUND` for
- * an import, `MODULE_NOT_FOUND` for a `require()`
- */
-export function moduleNotFoundError(
-    specifier: string,
-    importerPath: string,
-    conditions: string[]
-): Error {
-    if (conditions.includes('require')) {
-        return Object.assign(
-            new Error(
-                `Cannot find module '${specifier}'\nRequire stack:\n- ${importerPath}`
-            ),
-            { code: 'MODULE_NOT_FOUND', requireStack: [importerPath] }
-        );
-    }
-
-    return Object.assign(
-        new Error(
-            `Cannot find package '${specifier}' imported from ${importerPath}`
-        ),
-        { code: 'ERR_MODULE_NOT_FOUND' }
-    );
 }
 
 export function resolveBuiltin(specifier: string): ResolveFnOutput {
