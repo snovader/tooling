@@ -1,6 +1,8 @@
 // Errors as Node throws them, with Node's codes, classes, and properties, so
 // that a caller that checks them sees what it sees without the hooks.
 
+import { fileUrlToPath } from './url.ts';
+
 type ErrorClass = new (message: string, options?: ErrorOptions) => Error;
 
 export interface NodeErrorOptions {
@@ -40,14 +42,20 @@ export function moduleNotFoundError(
         : importNotFoundError(specifier, importerPath);
 }
 
-/** Node's error for an import of a package that it can't find */
+/**
+ * Node's error for an import that it can't find. It names a module where it
+ * has the module's URL, which `import.meta.resolve()` gives instead of the
+ * error, and a package otherwise.
+ */
 export function importNotFoundError(
     request: string,
-    importerPath: string
+    importerPath: string,
+    url?: string
 ): Error {
     return nodeError(
         'ERR_MODULE_NOT_FOUND',
-        `Cannot find package '${request}' imported from ${importerPath}`
+        `Cannot find ${url ? 'module' : 'package'} '${request}' imported from ${importerPath}`,
+        url ? { properties: { url } } : {}
     );
 }
 
@@ -60,5 +68,33 @@ export function requireNotFoundError(
         'MODULE_NOT_FOUND',
         `Cannot find module '${request}'\nRequire stack:\n- ${importerPath}`,
         { properties: { requireStack: [importerPath] } }
+    );
+}
+
+/**
+ * Node's error for a `require()` of a directory whose package.json names a
+ * `main` that isn't there, and that has no index file
+ */
+export function invalidMainError(
+    mainPath: string,
+    packageJsonPath: string,
+    request: string
+): Error {
+    return nodeError(
+        'MODULE_NOT_FOUND',
+        `Cannot find module '${mainPath}'. Please verify that the package.json has a valid "main" entry`,
+        { properties: { path: packageJsonPath, requestPath: request } }
+    );
+}
+
+/**
+ * Node's error for an import of a directory. Its `url` is what
+ * `import.meta.resolve()` gives, as Node's error does.
+ */
+export function directoryImportError(url: string, importerPath: string): Error {
+    return nodeError(
+        'ERR_UNSUPPORTED_DIR_IMPORT',
+        `Directory import '${fileUrlToPath(url)}' is not supported resolving ES modules imported from ${importerPath}`,
+        { properties: { url } }
     );
 }

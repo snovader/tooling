@@ -9,16 +9,15 @@ import process from 'node:process';
 import { moduleNotFoundError } from './internal/errors.ts';
 import { resolveImports, type ImportingModule } from './internal/exports.ts';
 import { isFile } from './internal/files.ts';
+import { resolvePackageSubpath } from './internal/package-resolution.ts';
 import {
-    exportsSubpath,
     getFileFormat,
+    isBareSpecifier,
     packageJsonPath,
     packageUrl,
     parsePackageRequest,
-    readPackage,
     readPackageScope,
-    resolveBuiltin,
-    resolvePackageExports
+    resolveBuiltin
 } from './internal/packages.ts';
 import {
     appendUrlSearchAndHash,
@@ -42,9 +41,11 @@ const findPnpApi = (
 ).findPnpApi;
 
 /**
- * Resolves packages with Yarn PnP's API and the `exports` and `imports` of
- * their package.json, and files without an extension as CommonJS does.
- * Defers to the next hook what it can't resolve.
+ * Resolves packages with Yarn PnP's API, and their subpaths as Node does,
+ * through the `exports` of their package.json or without them. Resolves the
+ * `imports` of the importer's package.json, and relative paths without an
+ * extension as CommonJS does. Defers to the next hook a package that PnP
+ * doesn't know, URLs, and what it can't resolve.
  */
 export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     if (isBuiltin(specifier)) {
@@ -58,20 +59,13 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
     let resolved: string | undefined;
 
     if (isRelativeOrAbsoluteSpecifier(specifier)) {
-        resolved = new URL(specifier, issuer).href;
+        resolved = resolveWithExtension(new URL(specifier, issuer).href);
     } else if (specifier[0] === '#') {
         resolved = resolvePrivateRequest(specifier, issuer, conditions);
-        if (!resolved) {
-            return nextResolve(specifier, context);
-        }
-    } else {
-        resolved = resolveRequest(specifier, issuer, conditions);
-        if (!resolved) {
-            return nextResolve(specifier, context);
-        }
+    } else if (isBareSpecifier(specifier)) {
+        resolved = resolveRequest(specifier, issuer, context);
     }
 
-    resolved = resolveWithExtension(resolved);
     if (!resolved) {
         return nextResolve(specifier, context);
     }
@@ -108,42 +102,32 @@ export const load: LoadHookSync = (urlString, context, nextLoad) => {
     };
 };
 
+/**
+ * Resolves a bare specifier in the package that PnP's API finds, or gives
+ * undefined where PnP doesn't know the package
+ */
 function resolveRequest(
     specifier: string,
     issuer: string,
-    conditions: string[]
+    { parentURL, conditions }: Parameters<ResolveHookSync>[1]
 ): string | undefined {
     const { name, subpath } = parsePackageRequest(specifier);
 
-    const unqualified = tryResolveToUnqualified(name, specifier, issuer);
-    if (!unqualified) {
-        return;
-    }
-
     // PnP returns the package's root, whose package.json can name another
     // package, as under an alias such as `npm:other@1`, or none at all
-    const pkg = readPackage(unqualified);
-    if (!pkg) {
-        return;
+    const directory = tryResolveToUnqualified(name, specifier, issuer);
+    if (!directory) {
+        return undefined;
     }
 
-    if (pkg.exports != null) {
-        // Node's errors for require() don't name the importer
-        return resolvePackageExports(
-            pkg.exports,
-            unqualified,
-            exportsSubpath(specifier, subpath),
-            conditions,
-            conditions.includes('require') ? undefined : importingModule(issuer)
-        );
-    }
-
-    const resolvedImport = subpath || (pkg.main ?? 'index.js');
-    if (!resolvedImport) {
-        return;
-    }
-
-    return packageUrl(unqualified, resolvedImport);
+    return resolvePackageSubpath({
+        specifier,
+        directory,
+        subpath,
+        conditions,
+        importerPath: fileUrlToPath(issuer),
+        parentURL
+    });
 }
 
 function importingModule(issuer: string): ImportingModule {
@@ -197,6 +181,8 @@ function resolvePrivateRequest(
         return;
     }
 
+    // The target names a file, without extensions to try, for an import and
+    // for a require(), as in Node
     return packageUrl(pkg.directory, resolvedImport);
 }
 

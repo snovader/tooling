@@ -5,8 +5,8 @@ import {
     fileUrlToPath,
     findUp,
     normalizePath,
-    pathRootLength,
-    pathToFileUrl
+    pathToFileUrl,
+    trimTrailingSlash
 } from './url.ts';
 
 /** A package of the map, by the directory that its `url` names */
@@ -191,6 +191,7 @@ export class PackageMap {
             );
         }
 
+        // A `url` such as `..` resolves to a directory with a trailing slash
         return trimTrailingSlash(directory);
     }
 
@@ -221,21 +222,6 @@ export class PackageMap {
 
         return found ?? undefined;
     }
-}
-
-/**
- * Removes a directory's trailing slash, which a `url` such as `..` resolves
- * to, except at a root, so that it compares with `path.dirname`'s results
- */
-function trimTrailingSlash(directory: string): string {
-    if (
-        directory.length > pathRootLength(directory) &&
-        directory[directory.length - 1] === '/'
-    ) {
-        return directory.slice(0, -1);
-    }
-
-    return directory;
 }
 
 /** Node's error for a map that can't be used, a SyntaxError */

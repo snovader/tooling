@@ -816,6 +816,16 @@ const pathCases: PathCase[] = [
         }
     },
     {
+        name: 'PnP resolve passes a URL specifier to the next hook, without reading package.json',
+        probe: {
+            windows: false,
+            files: workingDirectoryPackage,
+            specifier: 'data:text/javascript,export default 1',
+            parentURL: 'file:///project/a.js'
+        },
+        expected: { url: 'next', reads: [] }
+    },
+    {
         name: 'POSIX paths: PnP resolve rejects a file URL with a host, as Node does',
         probe: {
             windows: false,
@@ -1773,6 +1783,184 @@ const expectedImports = {
 };
 
 /**
+ * Packages without `exports`, whose files export their own paths: a `main`
+ * that names a directory, files with and without extensions, a file and a
+ * directory of the same name, and directories with and without a package.json
+ */
+const legacyFixture: Record<string, Content> = {
+    'legacy/package.json': { name: 'legacy', version: '1.0.0', main: 'lib' },
+    'legacy/lib/index.js': exportedFile('lib/index.js'),
+    'legacy/file.js': exportedFile('file.js'),
+    'legacy/data.json': '"data.json"\n',
+    'legacy/script.ts': exportedFile('script.ts'),
+    // Not an addon, which require() fails to load once it resolves it
+    'legacy/addon.node': 'addon\n',
+    'legacy/both.js': exportedFile('both.js'),
+    'legacy/both/index.js': exportedFile('both/index.js'),
+    'legacy/sub/package.json': { main: 'entry.js' },
+    'legacy/sub/entry.js': exportedFile('sub/entry.js'),
+    'legacy/broken/package.json': { main: 'gone.js' },
+    'legacy/indexed/index.js': exportedFile('indexed/index.js'),
+    'fallback/package.json': { name: 'fallback', version: '1.0.0', main: 'gone.js' },
+    'fallback/index.js': exportedFile('index.js'),
+    'nomain/package.json': { name: 'nomain', version: '1.0.0' },
+    'typed-module/package.json': { name: 'typed-module', version: '1.0.0', type: 'module' },
+    'typed-module/index.js': "export default 'index.js';\n",
+    'typed-module/file.js': "export default 'file.js';\n"
+};
+
+const legacyPackages = ['legacy', 'fallback', 'nomain', 'typed-module'];
+
+/**
+ * What `import.meta.resolve()`, an import, and a `require()` give: a URL, the
+ * path that a file exports, the type of an ES module's namespace, or a code.
+ * `import.meta.resolve()` gives the URL of an import that fails as a missing
+ * file or a directory.
+ */
+const expectedLegacy = {
+    // `main` names a directory, whose index file loads
+    legacy: ['<legacy>/lib/index.js', 'lib/index.js', 'lib/index.js'],
+    'legacy/': ['<legacy>/', 'ERR_UNSUPPORTED_DIR_IMPORT', 'lib/index.js'],
+    // An import names a file by its extension, and require() tries them
+    'legacy/file': ['<legacy>/file', 'ERR_MODULE_NOT_FOUND', 'file.js'],
+    'legacy/file.js': ['<legacy>/file.js', 'file.js', 'file.js'],
+    'legacy/data': ['<legacy>/data', 'ERR_MODULE_NOT_FOUND', 'data.json'],
+    'legacy/script': ['<legacy>/script', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    'legacy/addon': ['<legacy>/addon', 'ERR_MODULE_NOT_FOUND', 'ERR_DLOPEN_FAILED'],
+    'legacy/missing.js': ['<legacy>/missing.js', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    // require() tries a file before a directory of the same name
+    'legacy/both': ['<legacy>/both', 'ERR_UNSUPPORTED_DIR_IMPORT', 'both.js'],
+    'legacy/both/': ['<legacy>/both/', 'ERR_UNSUPPORTED_DIR_IMPORT', 'both/index.js'],
+    // A directory's package.json names its main for require()
+    'legacy/sub': ['<legacy>/sub', 'ERR_UNSUPPORTED_DIR_IMPORT', 'sub/entry.js'],
+    'legacy/broken': ['<legacy>/broken', 'ERR_UNSUPPORTED_DIR_IMPORT', 'MODULE_NOT_FOUND'],
+    'legacy/indexed': ['<legacy>/indexed', 'ERR_UNSUPPORTED_DIR_IMPORT', 'indexed/index.js'],
+    // A missing main falls back to the package's index file
+    fallback: ['<fallback>/index.js', 'index.js', 'index.js'],
+    nomain: ['ERR_MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'],
+    // A package's type doesn't change the search
+    'typed-module': ['<typed-module>/index.js', 'index.js', 'object'],
+    'typed-module/file': ['<typed-module>/file', 'ERR_MODULE_NOT_FOUND', 'object']
+};
+
+/**
+ * Prints what \`import.meta.resolve()\`, an import, and a \`require()\` give
+ * for each specifier that argv names, as \`expectedLegacy\` has them, or the
+ * error's properties. The packages' and the project's paths become
+ * placeholders.
+ */
+const legacyProbe = `import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const specifiers = JSON.parse(process.argv[2]);
+const require = createRequire(import.meta.url);
+
+const packageDirectory = /[^\\s']*\\/node_modules\\/(${legacyPackages.join('|')})\\//g;
+const projectUrl = new URL('./', import.meta.url).href;
+const normalize = text =>
+    text === undefined
+        ? undefined
+        : text
+              .replaceAll(packageDirectory, '<$1>/')
+              .replaceAll(projectUrl, '<project>/')
+              .replaceAll(fileURLToPath(projectUrl), '<project>/');
+
+const describe = value => normalize(typeof value === 'string' ? value : typeof value);
+const describeError = ({ name, code, message, url, path, requestPath, requireStack }) => ({
+    name,
+    code,
+    message: normalize(message),
+    url: normalize(url),
+    path: normalize(path),
+    requestPath,
+    requireStack: requireStack?.map(normalize)
+});
+
+const results = {};
+for (const specifier of specifiers) {
+    const result = [];
+    try {
+        result.push(normalize(import.meta.resolve(specifier)));
+    } catch (error) {
+        result.push(describeError(error));
+    }
+    try {
+        result.push(describe((await import(specifier)).default));
+    } catch (error) {
+        result.push(describeError(error));
+    }
+    try {
+        result.push(describe(require(specifier)));
+    } catch (error) {
+        result.push(describeError(error));
+    }
+    results[specifier] = result;
+}
+console.log(JSON.stringify(results));
+`;
+
+/** What `legacyProbe` prints: a URL, a path, or a type, or an error */
+type LegacyResult = string | { code: string; message: string; requestPath?: string };
+
+type LegacyResolutions = Record<string, LegacyResult[]>;
+
+const legacyProbeArgs = ['legacy-probe.mjs', JSON.stringify(Object.keys(expectedLegacy))];
+
+/**
+ * Registers a hook that fails where it runs for a package of the legacy
+ * fixture, and the hooks before it, which run first. The resolutions show
+ * where a hook defers what it should resolve itself.
+ */
+const guardedRegister = (
+    registerHooks: string
+): string => `import { registerHooks } from 'node:module';
+
+const packagePattern = /^(?:${legacyPackages.join('|')})(?:\\/|$)/;
+registerHooks({
+    resolve(specifier, context, nextResolve) {
+        if (packagePattern.test(specifier)) {
+            throw Object.assign(new Error(\`The next hook resolves \${specifier}\`), { code: 'NEXT_HOOK' });
+        }
+        return nextResolve(specifier, context);
+    }
+});
+${registerHooks}`;
+
+/**
+ * Leaves out of Node's messages the hint of its own resolver, which the hooks
+ * don't give: \`Did you mean to import "pkg/file.js"?\`
+ */
+function withoutHints(resolutions: LegacyResolutions): LegacyResolutions {
+    const withoutHint = (result: LegacyResult): LegacyResult =>
+        typeof result === 'string'
+            ? result
+            : { ...result, message: result.message.replace(/\nDid you mean to import .*$/s, '') };
+
+    return Object.fromEntries(
+        Object.entries(resolutions).map(([specifier, results]) => [
+            specifier,
+            results.map(withoutHint)
+        ])
+    );
+}
+
+function withoutRequestPath(result: LegacyResult): unknown {
+    return typeof result === 'string'
+        ? result
+        : Object.fromEntries(Object.entries(result).filter(([key]) => key !== 'requestPath'));
+}
+
+/** Each resolution's URL or path, or its error's code */
+function legacyCodes(resolutions: LegacyResolutions): unknown {
+    return Object.fromEntries(
+        Object.entries(resolutions).map(([specifier, results]) => [
+            specifier,
+            results.map(result => (typeof result === 'string' ? result : result.code))
+        ])
+    );
+}
+
+/**
  * Prints the import and the `require()` of each specifier that argv names,
  * from the project and from a module of the package: a URL, the path that a
  * file exports, or the error's name, code, and message. The packages' and the
@@ -1864,24 +2052,30 @@ function resolutionCodes(resolutions: ExportsResolutions): unknown {
 const exportsProject = join(sandbox, 'exports-node-modules');
 installNodeModules(exportsProject, [tarball]);
 const realExportsProject = realpathSync(exportsProject);
-writeFiles(join(exportsProject, 'node_modules'), exportsFixture);
+writeFiles(join(exportsProject, 'node_modules'), { ...exportsFixture, ...legacyFixture });
+
+const exportsProjectPackages = ['exported', 'mixed-keys', ...legacyPackages];
 writeFiles(exportsProject, {
     'node_modules/.package-map.json': {
         packages: {
             project: {
                 url: pathToFileURL(realExportsProject).href,
-                dependencies: { exported: 'exported', 'mixed-keys': 'mixed-keys' }
+                dependencies: Object.fromEntries(exportsProjectPackages.map(name => [name, name]))
             },
-            exported: {
-                url: pathToFileURL(join(realExportsProject, 'node_modules/exported')).href
-            },
-            'mixed-keys': {
-                url: pathToFileURL(join(realExportsProject, 'node_modules/mixed-keys')).href
-            }
+            ...Object.fromEntries(
+                exportsProjectPackages.map(name => [
+                    name,
+                    { url: pathToFileURL(join(realExportsProject, 'node_modules', name)).href }
+                ])
+            )
         }
     },
     'register.mjs': packageMapRegister,
-    'probe.mjs': exportsProbe
+    'register-guarded.mjs': guardedRegister(
+        "const { resolve } = await import('@snovader/node-hooks/package-map');\nregisterHooks({ resolve });\n"
+    ),
+    'probe.mjs': exportsProbe,
+    'legacy-probe.mjs': legacyProbe
 });
 
 let unhookedResolutions: ExportsResolutions | undefined;
@@ -1909,39 +2103,96 @@ test("package-map hook resolves packages' exports as Node does without hooks, wi
     assert.deepEqual(hooked, resolveExportsWithoutHooks());
 });
 
-test("PnP hooks resolve packages' exports and imports as Node does without hooks, with Node's errors", () => {
-    const directory = join(sandbox, 'exports-pnp');
-    writeFiles(directory, {
-        ...exportsFixture,
-        'package.json': {
-            name: 'exports-pnp',
-            private: true,
-            type: 'module',
-            dependencies: {
-                '@snovader/node-hooks': `file:${tarball}`,
-                exported: 'file:./exported',
-                'mixed-keys': 'file:./mixed-keys'
-            },
-            dependenciesMeta: { '@snovader/node-hooks': { unplugged: true } }
-        },
-        // This temporary consumer creates its own lockfile, including in CI
-        '.yarnrc.yml': 'nodeLinker: pnp\nenableTelemetry: false\nenableImmutableInstalls: false\n',
-        'yarn.lock': '',
-        // Only Yarn's CommonJS runtime runs, so the hooks are imported by path
-        'register.mjs': `import { createRequire, registerHooks } from 'node:module';
-import { pathToFileURL } from 'node:url';
+let unhookedLegacy: LegacyResolutions | undefined;
+
+/** What Node resolves of the legacy fixture without hooks, in node_modules */
+function resolveLegacyWithoutHooks(): LegacyResolutions {
+    unhookedLegacy ??= nodeJson(legacyProbeArgs, { cwd: exportsProject }) as LegacyResolutions;
+    return unhookedLegacy;
+}
+
+test('Node resolves packages without exports without hooks as the table says', () => {
+    assert.deepEqual(legacyCodes(resolveLegacyWithoutHooks()), expectedLegacy);
+});
+
+test("package-map hook resolves packages without exports as Node does without hooks, with Node's errors, and without the next hook", () => {
+    const hooked = nodeJson(['--import', './register-guarded.mjs', ...legacyProbeArgs], {
+        cwd: exportsProject
+    });
+
+    assert.deepEqual(hooked, withoutHints(resolveLegacyWithoutHooks()));
+});
+
+test(
+    "package-map hook resolves packages without exports as Node's --experimental-package-map does, where Node's option doesn't fail a require() with ENOENT",
+    { skip: !hasNativePackageMap && 'this Node has no package maps' },
+    () => {
+        const hooked = nodeJson(['--import', './register.mjs', ...legacyProbeArgs], {
+            cwd: exportsProject
+        }) as LegacyResolutions;
+        const native = nodeJson(
+            ['--experimental-package-map=node_modules/.package-map.json', ...legacyProbeArgs],
+            { cwd: exportsProject }
+        ) as LegacyResolutions;
+
+        // Node's option opens a file named `false` where require() finds no
+        // file, as on Node 24.22.3 and 26.13.1, and names the request of a
+        // missing main relative to the package
+        const failsWithEnoent = Object.keys(native).filter(
+            specifier => (native[specifier][2] as { code: string }).code === 'ENOENT'
+        );
+        assert.deepEqual(failsWithEnoent, ['legacy/script', 'legacy/missing.js', 'nomain']);
+
+        const comparable = (resolutions: LegacyResolutions): unknown =>
+            Object.fromEntries(
+                Object.entries(resolutions)
+                    .filter(([specifier]) => !failsWithEnoent.includes(specifier))
+                    .map(([specifier, results]) => [specifier, results.map(withoutRequestPath)])
+            );
+        assert.deepEqual(comparable(hooked), comparable(withoutHints(native)));
+    }
+);
+
+/**
+ * The fixtures of packages with and without exports, which Yarn installs
+ * with PnP, in its zip archives
+ */
+const pnpExportsProject = join(sandbox, 'exports-pnp');
+const pnpRegister = `const { createRequire } = await import('node:module');
+const { pathToFileURL } = await import('node:url');
 
 const require = createRequire(import.meta.url);
 const pnp = await import(pathToFileURL(require.resolve('@snovader/node-hooks/pnp')).href);
 registerHooks({ resolve: pnp.resolve, load: pnp.load });
-`,
-        'probe.mjs': exportsProbe
-    });
-    succeed(process.execPath, [YARN, 'install'], { cwd: directory });
+`;
+writeFiles(pnpExportsProject, {
+    ...exportsFixture,
+    ...legacyFixture,
+    'package.json': {
+        name: 'exports-pnp',
+        private: true,
+        type: 'module',
+        dependencies: {
+            '@snovader/node-hooks': `file:${tarball}`,
+            ...Object.fromEntries(exportsProjectPackages.map(name => [name, `file:./${name}`]))
+        },
+        dependenciesMeta: { '@snovader/node-hooks': { unplugged: true } }
+    },
+    // This temporary consumer creates its own lockfile, including in CI
+    '.yarnrc.yml': 'nodeLinker: pnp\nenableTelemetry: false\nenableImmutableInstalls: false\n',
+    'yarn.lock': '',
+    // Only Yarn's CommonJS runtime runs, so the hooks are imported by path
+    'register.mjs': `import { registerHooks } from 'node:module';\n\n${pnpRegister}`,
+    'register-guarded.mjs': guardedRegister(pnpRegister),
+    'probe.mjs': exportsProbe,
+    'legacy-probe.mjs': legacyProbe
+});
+succeed(process.execPath, [YARN, 'install'], { cwd: pnpExportsProject });
 
+test("PnP hooks resolve packages' exports and imports as Node does without hooks, with Node's errors", () => {
     const hooked = nodeJson(
         ['--require', './.pnp.cjs', '--import', './register.mjs', ...exportsProbeArgs],
-        { cwd: directory }
+        { cwd: pnpExportsProject }
     ) as ExportsResolutions;
 
     assert.deepEqual(resolutionCodes(hooked), {
@@ -1955,6 +2206,15 @@ registerHooks({ resolve: pnp.resolve, load: pnp.load });
         withoutPnpDifferences(hooked),
         withoutPnpDifferences(resolveExportsWithoutHooks())
     );
+});
+
+test("PnP hooks resolve packages without exports as Node does without hooks, with Node's errors, and without the next hook", () => {
+    const hooked = nodeJson(
+        ['--require', './.pnp.cjs', '--import', './register-guarded.mjs', ...legacyProbeArgs],
+        { cwd: pnpExportsProject }
+    );
+
+    assert.deepEqual(hooked, withoutHints(resolveLegacyWithoutHooks()));
 });
 
 /** A case for the package-map resolve hook, which `packageMapProbe` runs */
@@ -2096,6 +2356,38 @@ const packageMapPathCases: PackageMapPathCase[] = [
             parentURL: 'file:///D:/project/a.js'
         },
         expected: { error: 'ERR_PACKAGE_MAP_EXTERNAL_FILE' }
+    },
+    {
+        name: 'Windows paths: package-map resolve finds the main of a package without exports on a UNC share',
+        probe: {
+            windows: true,
+            cwd: '\\\\server\\share\\project',
+            files: {
+                ...rootWithDependency('//server/share/project'),
+                '//server/share/project/node_modules/dependency/package.json': {
+                    main: './lib/../main'
+                },
+                '//server/share/project/node_modules/dependency/main.js': ''
+            },
+            specifier: 'dependency',
+            parentURL: 'file://server/share/project/a.js'
+        },
+        expected: { url: 'file://server/share/project/node_modules/dependency/main.js' }
+    },
+    {
+        name: 'Windows paths: package-map resolve finds the main of a package without exports on a drive',
+        probe: {
+            windows: true,
+            cwd: 'C:\\project',
+            files: {
+                ...rootWithDependency('C:/project'),
+                'C:/project/node_modules/dependency/package.json': { main: 'lib/../main/' },
+                'C:/project/node_modules/dependency/main/index.js': ''
+            },
+            specifier: 'dependency',
+            parentURL: 'file:///C:/project/a.js'
+        },
+        expected: { url: 'file:///C:/project/node_modules/dependency/main/index.js' }
     },
     {
         name: 'POSIX paths: package-map resolve keeps backslashes in directory names',

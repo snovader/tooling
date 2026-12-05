@@ -165,10 +165,18 @@ Yarn's ES module loader:
 
 - Packages resolve through their `exports`, and subpath imports through the
   `imports` of the importing package, as Node resolves them.
-- Outside an ES module package, a path without an extension tries `.js`, `.ts`,
-  `.json`, and `index` files.
+- A package without `exports` resolves as Node resolves it in `node_modules`,
+  and fails with Node's errors. An import takes the package's `main` or its
+  index file, and a subpath as the file that it names. A `require()` tries the
+  file, then the extensions `.js`, `.json`, and `.node`, and then a directory's
+  `main` and index file.
+- Outside an ES module package, a relative path without an extension tries
+  `.js`, `.ts`, `.json`, and `index` files.
 - Files are read through `fs`, which Yarn's runtime patches to read its zip
   archives.
+
+A package that PnP's API doesn't know goes to the next hook, as do URLs, such as
+`data:` and `https:`.
 
 It needs Yarn's runtime, loaded with `--require ./.pnp.cjs`.
 
@@ -219,6 +227,19 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
 - Node warns with DEP0155 for a subpath that ends with `/` and matches a
   pattern, and with DEP0166 for an empty segment, as in `./dist//index.js`. The
   hook doesn't.
+- In a package without `exports`, Node warns with DEP0151 when an import takes
+  the index file, and with DEP0128 when a `require()` takes it in place of a
+  missing `main`. The hook doesn't.
+- The hook returns the file that `exports` or `imports` name without checking
+  that it exists. A missing file fails when it loads, with `ENOENT`, where Node
+  fails with `ERR_MODULE_NOT_FOUND` or `MODULE_NOT_FOUND`.
+- Where an import fails as a missing file or a directory, Node's message
+  suggests the file that `require()` would find, as in
+  `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
+- A relative path without an extension tries `.js`, `.ts`, `.json`, and `index`
+  files, for an import and for a `require()`, except in an ES module package.
+  Node tries none for an import, and `.js`, `.json`, `.node`, and a directory's
+  `main` for a `require()`.
 - On Windows, the messages name paths with forward slashes.
 - An `imports` target that names a package, such as
   `"#dependency": "dependency"`, resolves as a path in the importing package,
@@ -280,9 +301,10 @@ in these steps:
 2. The importer's `dependencies` in the map name the package's id, and the id
    names its directory.
 3. A package with `exports` resolves through them. Without `exports`, an import
-   takes the package's `main`, or its index file, as Node does, and a subpath as
-   a file. A `require()` passes the path to the next hook, and Node's CommonJS
-   resolution tries extensions, directories, and `main`.
+   takes the package's `main` or its index file, and a subpath as the file that
+   it names. A `require()` tries the file, then the extensions `.js`, `.json`,
+   and `.node`, and then a directory's `main` and index file, as Node's CommonJS
+   resolution does.
 
 Node then detects the module's format as it does without the hook. The hook
 fails where Node's option fails, with Node's codes:
@@ -295,6 +317,7 @@ fails where Node's option fails, with Node's codes:
 | The map can't be read, or isn't valid              | `ERR_PACKAGE_MAP_INVALID`                                       |
 | `pkg/` names a package with `exports`              | `ERR_PACKAGE_PATH_NOT_EXPORTED`                                 |
 | An import names a directory, as `pkg/` can         | `ERR_UNSUPPORTED_DIR_IMPORT`                                    |
+| Without `exports`, the file isn't there            | `ERR_MODULE_NOT_FOUND` on import, `MODULE_NOT_FOUND` on require |
 
 A trailing slash, as in `pkg/`, names the package's directory. `exports` can't
 export it. Without `exports`, `import.meta.resolve()` gives the directory's URL,
@@ -325,11 +348,22 @@ packages hoisted to the top of `node_modules` too.
 - Node prints an `ExperimentalWarning`; the hook doesn't.
 - The hook resolves `exports` as Node does, with Node's errors, but doesn't warn
   with DEP0155 or DEP0166 for a deprecated subpath or target.
-- The hook returns a file's URL without checking that the file exists, and
-  without resolving symbolic links. A missing file fails when it loads, with
+- The hook doesn't resolve symbolic links. It returns the file that `exports`
+  name without checking that it exists. A missing file fails when it loads, with
   `ENOENT`, where Node fails to resolve it with `ERR_MODULE_NOT_FOUND` or
   `MODULE_NOT_FOUND`. Leaving the checks to Node made an import of 400 packages
-  take about 50 ms longer, as long as Node's own option.
+  take about 50 ms longer, as long as Node's own option. In a package without
+  `exports`, the hook checks the files, as it searches them.
+- Where a `require()` finds no file in a package without `exports`, Node's
+  option fails with `ENOENT`, as it opens a file named `false`. The hook fails
+  with `MODULE_NOT_FOUND`, as Node does without the option. This was checked on
+  Node 24.22.3 and 26.13.1.
+- Where a directory's package.json names a missing `main`, the error has a
+  `requestPath`. The hook gives the specifier, as Node does without the option.
+  Node's option gives the path in the package, such as `./dir`.
+- Where an import fails as a missing file or a directory, Node's message
+  suggests the file that `require()` would find, as in
+  `Did you mean to import "pkg/file.js"?`. The hook's message doesn't.
 - A subpath import whose target is a package name, such as
   `"#dependency": "dependency"`, resolves as the next hook resolves it. Without
   Node's option, that's through `node_modules`, whatever the map declares.
@@ -337,7 +371,8 @@ packages hoisted to the top of `node_modules` too.
   fails the ones after the first with `ERR_PACKAGE_MAP_EXTERNAL_FILE`.
 - The require stack of `MODULE_NOT_FOUND` names only the importing file.
 - Node warns with DEP0151 when an ES module imports a package's `main` by
-  another file name, or its index file. The hook doesn't.
+  another file name, or its index file, and with DEP0128 when a `require()`
+  takes the index file in place of a missing `main`. The hook doesn't.
 
 ## Composing hooks
 
@@ -345,14 +380,14 @@ Node runs the hooks registered last first. Each hook either handles a module
 itself, or passes it to the next hook with `nextResolve` or `nextLoad`. What it
 handles, the hooks after it don't see:
 
-| Hook                  | Handles                          | Passes on                               |
-| --------------------- | -------------------------------- | --------------------------------------- |
-| TypeScript `load`     | none; strips the result          | every module                            |
-| bytes `load`          | imports of the `bytes` type      | other imports                           |
-| cache `resolve`       | built-ins, what it resolved      | a first resolution                      |
-| PnP `resolve`         | built-ins, what PnP resolves     | what PnP can't resolve                  |
-| PnP `load`            | files of a known format          | other URLs                              |
-| package-map `resolve` | bare specifiers, through the map | other specifiers, and all without a map |
+| Hook                  | Handles                                   | Passes on                               |
+| --------------------- | ----------------------------------------- | --------------------------------------- |
+| TypeScript `load`     | none; strips the result                   | every module                            |
+| bytes `load`          | imports of the `bytes` type               | other imports                           |
+| cache `resolve`       | built-ins, what it resolved               | a first resolution                      |
+| PnP `resolve`         | built-ins, PnP's packages, files it finds | other packages, URLs, other files       |
+| PnP `load`            | files of a known format                   | other URLs                              |
+| package-map `resolve` | bare specifiers, through the map          | other specifiers, and all without a map |
 
 A hook that changes the TypeScript of a module, such as one that moves calls
 above its imports, runs on either side of the TypeScript hook:

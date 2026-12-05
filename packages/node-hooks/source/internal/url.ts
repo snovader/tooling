@@ -106,6 +106,38 @@ export function findUp<T>(
 }
 
 /**
+ * Resolves a relative path against a directory from `fileUrlToPath`, as
+ * `path.resolve` does: without `.` and `..` segments, which stop at the root,
+ * and without a trailing slash
+ */
+export function resolvePath(directory: string, relativePath: string): string {
+    const rootLength = pathRootLength(directory);
+    const resolved = path.join('/', directory.slice(rootLength), relativePath);
+
+    // A Windows root has no slash of its own to keep
+    return trimTrailingSlash(
+        rootLength === 1
+            ? resolved
+            : `${directory.slice(0, rootLength)}${resolved}`
+    );
+}
+
+/**
+ * Removes a path's trailing slash, except at a root, so that it compares
+ * with `path.dirname`'s results
+ */
+export function trimTrailingSlash(filePath: string): string {
+    if (
+        filePath.length > pathRootLength(filePath) &&
+        filePath[filePath.length - 1] === '/'
+    ) {
+        return filePath.slice(0, -1);
+    }
+
+    return filePath;
+}
+
+/**
  * Joins a directory from `fileUrlToPath` and a relative path with a slash.
  * `path.join` would turn the `//` of a UNC share into `/`.
  */

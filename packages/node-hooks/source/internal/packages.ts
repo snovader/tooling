@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import type { ModuleFormat, ResolveFnOutput } from 'node:module';
 import {
-    resolveExports,
-    type ImportingModule,
-    type PackageExports,
-    type PackageImports
-} from './exports.ts';
+    isBuiltin,
+    type ModuleFormat,
+    type ResolveFnOutput
+} from 'node:module';
+import type { PackageExports, PackageImports } from './exports.ts';
 import {
     extnameFromUrl,
     fileUrlToPath,
@@ -33,6 +32,27 @@ export interface PackageRequest {
 
 const packageCache = new Map<string, PackageData | false>();
 
+// A scheme, such as `node:` or `data:`, or a Windows drive's letter
+const urlSchemePattern = /^[A-Za-z][\w+.-]*:/;
+
+/**
+ * Whether a specifier names a package: not a path, a URL, a subpath import,
+ * or a built-in module
+ */
+export function isBareSpecifier(specifier: string): boolean {
+    const first = specifier[0];
+
+    return (
+        first !== undefined &&
+        first !== '.' &&
+        first !== '/' &&
+        first !== '\\' &&
+        first !== '#' &&
+        !urlSchemePattern.test(specifier) &&
+        !isBuiltin(specifier)
+    );
+}
+
 /**
  * Splits a bare specifier into its package's name, which has a scope's
  * segment too, and the rest
@@ -51,40 +71,6 @@ export function parsePackageRequest(specifier: string): PackageRequest {
         name: specifier.slice(0, slashIndex),
         subpath: specifier.slice(slashIndex + 1)
     };
-}
-
-/**
- * A bare specifier's subpath as `exports` take it: `.` for the package, `./`
- * for `pkg/`, which names its directory, or `./name`
- */
-export function exportsSubpath(specifier: string, subpath: string): string {
-    if (subpath) {
-        return `./${subpath}`;
-    }
-
-    return specifier.endsWith('/') ? './' : '.';
-}
-
-/**
- * Resolves a subpath of a package, from `exportsSubpath`, through its
- * `exports`, to a URL in the package's directory. Throws Node's errors, such
- * as `ERR_PACKAGE_PATH_NOT_EXPORTED`, which name the importer where it's
- * given.
- */
-export function resolvePackageExports(
-    exports: PackageExports,
-    directory: string,
-    subpath: string,
-    conditions: string[],
-    importer: ImportingModule | undefined
-): string {
-    const target = resolveExports(exports, subpath, {
-        conditions,
-        packageJsonPath: packageJsonPath(directory),
-        importer
-    });
-
-    return packageUrl(directory, target);
 }
 
 /** The URL of a path relative to a package's directory */
