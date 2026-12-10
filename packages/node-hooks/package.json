@@ -71,7 +71,7 @@
         "prepack": "node scripts/require-yarn.ts && yarn build"
     },
     "dependencies": {
-        "oxc-transform": "^0.161.0"
+        "oxc-transform": "^0.162.0"
     },
     "devDependencies": {
         "@snovader/tsconfig": "workspace:^",

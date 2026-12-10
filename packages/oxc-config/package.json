@@ -71,8 +71,8 @@
   },
   "peerDependencies": {
     "hypotes": "^0.3.0",
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.96.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tsrs": "^7.1.0-rc.1"
   },
@@ -95,8 +95,8 @@
   },
   "devDependencies": {
     "@snovader/tsconfig": "workspace:^",
-    "oxfmt": "^0.81.0",
-    "oxlint": "^1.96.0",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",
     "tsrs": "^7.1.0-rc.1",
     "typescript": "^7.0.2"
