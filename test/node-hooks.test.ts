@@ -10,7 +10,7 @@ import {
     writeFileSync
 } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
-import { after, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import {
     createSandbox,
@@ -346,8 +346,9 @@ const throwerLineCount = thrower.split('\n').length;
  * Runs a module whose source the next hook prepends two lines to, and
  * appends a source map to, which `map` writes from the module's `url`, and
  * returns what it prints: a line that the prepended code sets, and the stack
- * of an error that the module throws at its line 6. The map's comment
- * starts with `comment`, and `after` follows it.
+ * of an error that the module throws at its line 6, and then the map that
+ * Node read of it, after `map `. The map's comment starts with `comment`,
+ * and `after` follows it.
  */
 interface NextMapOptions {
     comment?: string;
@@ -383,7 +384,7 @@ registerHooks({ load });
 `,
         [`${directory}/thrower.ts`]: thrower,
         [`${directory}/entry.ts`]:
-            "import { added, fail } from './thrower.ts';\n\nconsole.log(`added ${added}`);\ntry {\n    fail({ width: 1 });\n} catch (error) {\n    console.log((error as Error).stack);\n}\n"
+            "import { added, fail } from './thrower.ts';\n\nconsole.log(`added ${added}`);\ntry {\n    fail({ width: 1 });\n} catch (error) {\n    console.log((error as Error).stack);\n}\n\nconst { findSourceMap } = await import('node:module');\nconst { payload } = findSourceMap(new URL('./thrower.ts', import.meta.url).href)!;\nconsole.log(`map ${JSON.stringify(payload)}`);\n"
     });
 
     const output = succeed(
@@ -411,6 +412,27 @@ test('TypeScript hook maps stack traces through a source map that the next hook 
     );
 
     assert.match(output, /thrower\.ts:6:\d+/);
+});
+
+test("TypeScript hook keeps the names, contents and sourceRoot of the next hook's map", () => {
+    // Each line after the two prepended ones maps to the line two above it,
+    // with the name `fail`
+    const mappings = `;;AAAAA${';AACAA'.repeat(throwerLineCount - 1)}`;
+    const output = stackThroughNextMap(
+        'next-map-names',
+        `{ version: 3, sources: ['thrower.ts'], sourcesContent: ['original'], sourceRoot: 'lib/', names: ['fail'], mappings: ${JSON.stringify(mappings)} }`
+    );
+
+    // Node resolves the sources against the sourceRoot and the module's URL
+    assert.match(output, /next-map-names\/lib\/thrower\.ts:6:\d+/);
+    const { sources, sourcesContent, names } = JSON.parse(/^map (.*)$/m.exec(output)![1]) as {
+        sources: string[];
+        sourcesContent: string[];
+        names: string[];
+    };
+    assert.equal(sources.length, 1);
+    assert.match(sources[0], /^file:.*\/next-map-names\/lib\/thrower\.ts$/);
+    assert.deepEqual({ sourcesContent, names }, { sourcesContent: ['original'], names: ['fail'] });
 });
 
 test('TypeScript hook maps stack traces through an index map of sections that the next hook appends', () => {
@@ -2997,3 +3019,63 @@ const packageMapPathCases: PackageMapPathCase[] = [
 for (const { name, probe, expected } of packageMapPathCases) {
     test(name, () => assert.deepEqual(probePackageMap(probe), expected));
 }
+
+describe("with hypotes' module mocks", () => {
+    // hypotes/register moves vi.mock() above a module's imports, and appends
+    // a source map of its own, which the TypeScript hook maps through when
+    // it runs first, and which maps through the TypeScript hook's otherwise
+    const directory = join(sandbox, 'hypotes-consumer');
+    installNodeModules(directory, [
+        tarball,
+        'hypotes@0.3.1',
+        'oxc-parser@0.162.0',
+        'magic-string@1.4.5'
+    ]);
+    writeFiles(directory, {
+        'greet.ts':
+            'export function greet(name: string): string {\n    return `hello ${name}`;\n}\n',
+        'greet.test.ts': `import { expect, it, vi } from 'hypotes';
+import { greet } from './greet.ts';
+
+interface Shape {
+    width: number;
+}
+
+enum Direction {
+    Up = 'up'
+}
+
+vi.mock('./greet.ts', () => ({ greet: (name: string) => \`mocked \${name}\` }));
+
+it('mocks the module, and maps the stack to the TypeScript', () => {
+    const shape: Shape = { width: 1 };
+    expect(greet(Direction.Up)).toBe('mocked up');
+    console.log(\`stack \${new Error(\`width \${shape.width}\`).stack}\`);
+});
+`
+    });
+
+    // Unset, node:test reports to the runner of this test file
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+
+    const preloads = ['hypotes/register', register];
+    for (const order of [preloads, preloads.toReversed()]) {
+        test(`maps a stack trace with --import ${order.join(' --import ')}`, () => {
+            const output = succeed(
+                process.execPath,
+                [
+                    '--enable-source-maps',
+                    '--no-strip-types',
+                    ...order.flatMap(preload => ['--import', preload]),
+                    '--test',
+                    'greet.test.ts'
+                ],
+                { cwd: directory, env }
+            );
+
+            // Where `new Error()` is in the TypeScript
+            assert.match(output, /stack Error: width 1\n\s+at .*greet\.test\.ts:17:26\)$/m);
+        });
+    }
+});

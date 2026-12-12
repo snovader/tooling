@@ -6,12 +6,12 @@ import {
 import process from 'node:process';
 import type { JsxOptions, OxcError, TransformOptions } from 'oxc-transform';
 import type * as OxcTransform from 'oxc-transform';
-import { getFileFormat } from './internal/packages.ts';
 import {
-    appendSourceMap,
-    remapSourceMap,
+    appendInlineSourceMap,
     splitInlineSourceMap
-} from './internal/source-map.ts';
+} from '@snovader/source-map';
+import { getFileFormat } from './internal/packages.ts';
+import { remapSourceMap } from './internal/source-map.ts';
 import { extnameFromUrl, fileUrlToPath, isFileUrl } from './internal/url.ts';
 
 export interface TypeScriptHookOptions {
@@ -171,7 +171,7 @@ function transformSource(
     // oxc prints the code anew. Node resolves `sources` against the module's
     // URL, where a Windows drive letter would read as a URL scheme, so the
     // source is named by its URL.
-    return appendSourceMap(
+    return appendInlineSourceMap(
         code,
         inputMap
             ? remapSourceMap(map, inputMap)

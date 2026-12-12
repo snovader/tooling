@@ -88,8 +88,10 @@ them.
   an inline source map, and stack traces show the TypeScript positions.
 - Where the source that the next hook loads ends with an inline source map, the
   hook's map maps through it, even without `--enable-source-maps`. Node reads
-  only a module's last source map. Node's stripping keeps the positions instead,
-  so that the next hook's map stays valid.
+  only a module's last source map. The hook's map keeps the sources, their
+  contents, the names, and the `sourceRoot` of the next hook's map. Node's
+  stripping keeps the positions instead, so that the next hook's map stays
+  valid.
 - oxc also compiles syntax that Node's stripping rejects, such as enums,
   namespaces, and parameter properties.
 - Files inside `node_modules` load as well, where Node refuses to strip them.

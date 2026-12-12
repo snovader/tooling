@@ -16,6 +16,13 @@ intent, not a requirement to preserve every detail.
   `package-map.ts` resolves through a package map, and `internal/` holds what
   they share, such as `internal/package-map.ts`'s map and `internal/exports.ts`,
   which resolves packages' `exports` and `imports` as Node does.
+  `@snovader/source-map` chains a module's source map through the inline map
+  that it came with, for node-hooks' TypeScript hook and hypotes' `vi.mock()`
+  hoisting alike. `inline.ts` splits and appends inline maps, `mappings.ts`
+  decodes, searches, and encodes mappings, `input-map.ts` validates and indexes
+  the map that a hook chains through, and `chained.ts` numbers the chained map's
+  sources and names. Keep what both callers do there, and only what differs,
+  such as how hypotes takes decoded mappings from magic-string, in theirs.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -198,6 +205,9 @@ intent, not a requirement to preserve every detail.
   package.json files in `internal/packages.ts`. Two hooks can each read the same
   package.json once. Keep state that the entry points have to share out of the
   internal modules.
+- The TypeScript hook chains source maps with `@snovader/source-map`, a
+  development dependency that rolldown bundles into the entry points, as it
+  bundles the internal modules. So node-hooks publishes no dependency on it.
 - The bundles take Node's built-in modules from `process.getBuiltinModule()`,
   and `node:process` from the global `process`, which a plugin in
   `rolldown.config.ts` puts in place of their imports. A process's first ESM
@@ -263,11 +273,12 @@ intent, not a requirement to preserve every detail.
 ## Package and runtime
 
 - The packages support the versions of Node that their `engines` name:
-  `@snovader/node-hooks` Node 24.12 and later, and `@snovader/oxc-config` Node
-  26 and later. CI tests the oldest of each, Node 24.12.0 and 26.0.0, and the
-  latest Node 24 and 26. Use a built-in only when every version that the package
-  supports has it: Node 24 has no `Map.prototype.getOrInsertComputed`, for one,
-  and TypeScript's `ESNext` library doesn't tell.
+  `@snovader/node-hooks` and `@snovader/source-map` Node 24.12 and later, and
+  `@snovader/oxc-config` Node 26 and later. CI tests the oldest of each, Node
+  24.12.0 and 26.0.0, and the latest Node 24 and 26. Use a built-in only when
+  every version that the package supports has it: Node 24 has no
+  `Map.prototype.getOrInsertComputed`, for one, and TypeScript's `ESNext`
+  library doesn't tell.
 - Node runs the repository's TypeScript as it is, by stripping its types: the
   tests, the configurations of oxfmt and oxlint, and the source of
   `@snovader/oxc-config`, which they import. So use only erasable syntax, which
@@ -275,22 +286,24 @@ intent, not a requirement to preserve every detail.
   `.ts` extensions.
 - Name TypeScript and JavaScript files and their folders in kebab-case, as
   `require-yarn.ts`, whatever they export. oxlint checks the files' names.
-- `@snovader/oxc-config` and `@snovader/node-hooks` are written in TypeScript
-  under `source/`, and their `prepack` runs their `build` script.
-  `@snovader/oxc-config`'s compiles the source to `dist/`, with declarations,
-  through `tsconfig.dist.json`. `@snovader/node-hooks`' bundles each entry point
-  into one module in `dist/` with rolldown, through `rolldown.config.ts`. Then
-  tsc writes the declarations beside them, through `tsconfig.dist.json`. In this
-  repository, their exports name the source; the published package's, in
-  `publishConfig`, name the build. A new entry point goes in both, and in
-  `@snovader/node-hooks`' `rolldown.config.ts`.
+- `@snovader/oxc-config`, `@snovader/node-hooks`, and `@snovader/source-map` are
+  written in TypeScript under `source/`, and their `prepack` runs their `build`
+  script. `@snovader/oxc-config`'s and `@snovader/source-map`'s compile the
+  source to `dist/`, with declarations, through `tsconfig.dist.json`.
+  `@snovader/node-hooks`' bundles each entry point into one module in `dist/`
+  with rolldown, through `rolldown.config.ts`. Then tsc writes the declarations
+  beside them, through `tsconfig.dist.json`. In this repository, their exports
+  name the source; the published package's, in `publishConfig`, name the build.
+  A new entry point goes in both, and in `@snovader/node-hooks`'
+  `rolldown.config.ts`.
 - `@snovader/tsconfig` publishes its JSON files as they are. Extend a preset by
   the subpath that `exports` names; a new preset goes in `exports` and in the
   tests' `SUBPATHS`.
 - The configuration packages have no dependencies. The tools that they configure
   are optional peer dependencies, which the consumer installs.
-  `@snovader/node-hooks` depends only on `oxc-transform`. Adding a dependency
-  needs strong justification.
+  `@snovader/node-hooks` depends only on `oxc-transform`, and
+  `@snovader/source-map` on nothing, so that hypotes can bundle it without oxc's
+  native binding. Adding a dependency needs strong justification.
 
 ## Documentation
 
@@ -377,8 +390,8 @@ intent, not a requirement to preserve every detail.
   publisher names this repository, `release.yml`, and the `npm` environment.
 - Pack and publish only with Yarn, which replaces the exports with those of
   `publishConfig`. npm keeps the source's, which the package leaves out, so the
-  `prepack` of `@snovader/oxc-config` and `@snovader/node-hooks` fails under any
-  other package manager, in `scripts/require-yarn.ts`.
-  `yarn workspace <name> pack --dry-run` lists the files that a package
-  publishes.
+  `prepack` of `@snovader/oxc-config`, `@snovader/node-hooks`, and
+  `@snovader/source-map` fails under any other package manager, in
+  `scripts/require-yarn.ts`. `yarn workspace <name> pack --dry-run` lists the
+  files that a package publishes.
 - Nothing publishes on a push or in the checks.

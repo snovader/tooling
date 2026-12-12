@@ -615,6 +615,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@snovader/source-map@workspace:packages/source-map":
+  version: 0.0.0-use.local
+  resolution: "@snovader/source-map@workspace:packages/source-map"
+  dependencies:
+    "@snovader/tsconfig": "workspace:^"
+    typescript: "npm:7.0.2"
+  languageName: unknown
+  linkType: soft
+
 "@snovader/tsconfig@workspace:^, @snovader/tsconfig@workspace:packages/tsconfig":
   version: 0.0.0-use.local
   resolution: "@snovader/tsconfig@workspace:packages/tsconfig"

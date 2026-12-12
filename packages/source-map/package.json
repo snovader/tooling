@@ -1,0 +1,49 @@
+{
+  "name": "@snovader/source-map",
+  "version": "0.1.0",
+  "description": "Chain a module's source map through the inline map that it came with, for Node.js load hooks.",
+  "keywords": [
+    "node",
+    "module-hooks",
+    "source-map",
+    "vlq"
+  ],
+  "license": "MIT",
+  "author": "snovader",
+  "homepage": "https://github.com/snovader/tooling/tree/main/packages/source-map#readme",
+  "bugs": {
+    "url": "https://github.com/snovader/tooling/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/snovader/tooling.git",
+    "directory": "packages/source-map"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "exports": {
+    ".": "./source/index.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.dist.json",
+    "prepack": "node scripts/require-yarn.ts && yarn build"
+  },
+  "devDependencies": {
+    "@snovader/tsconfig": "workspace:^",
+    "typescript": "7.0.2"
+  }
+}
