@@ -1,6 +1,6 @@
 {
   "name": "@snovader/source-map",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Chain a module's source map through the inline map that it came with, for Node.js load hooks.",
   "keywords": [
     "node",

@@ -67,8 +67,13 @@ export class ChainedNames {
      * as where the input has no name there. -1 where neither has a name.
      */
     indexOf(inputName: number, ownName: string | undefined): number {
-        // -1, for no name, is out of range too
-        const name = this.#input.names[inputName] ?? ownName;
+        // Most segments have no name, and V8 reads names[-1] on its slow
+        // path, as -1 isn't an element index. An index out of range reads
+        // undefined, and keeps the segment's own name too.
+        const name =
+            inputName === -1
+                ? ownName
+                : (this.#input.names[inputName] ?? ownName);
         if (name == null) {
             return -1;
         }
