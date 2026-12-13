@@ -40,9 +40,10 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.dist.json",
-    "prepack": "node scripts/require-yarn.ts && yarn build"
+    "prepack": "require-yarn && yarn build"
   },
   "devDependencies": {
+    "@snovader/pack": "workspace:^",
     "@snovader/tsconfig": "workspace:^",
     "typescript": "7.0.2"
   }

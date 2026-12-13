@@ -67,7 +67,7 @@
   "preferUnplugged": true,
   "scripts": {
     "build": "tsc -p tsconfig.dist.json",
-    "prepack": "node scripts/require-yarn.ts && yarn build"
+    "prepack": "require-yarn && yarn build"
   },
   "peerDependencies": {
     "hypotes": "^0.3.0",
@@ -94,6 +94,7 @@
     }
   },
   "devDependencies": {
+    "@snovader/pack": "workspace:^",
     "@snovader/tsconfig": "workspace:^",
     "oxfmt": "^0.82.0",
     "oxlint": "^1.97.0",
