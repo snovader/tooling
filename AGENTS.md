@@ -124,7 +124,11 @@ intent, not a requirement to preserve every detail.
   an environment or a framework. What depends on the project stays in the
   project's configuration, rather than in a package or one of its presets:
   - the paths that the tools ignore, and the files that TypeScript checks, with
-    `rootDir`, `outDir`, and `references`;
+    `rootDir`, `outDir`, and `references`. `@snovader/tsconfig/dist` is the one
+    exception. It sets `rootDir` and `outDir` to `source` and `dist` under
+    `${configDir}`, since every package that publishes from source has that
+    layout, and its exports and the tests of its tarball assume it. The files
+    stay the project's;
   - the names that a project imports itself by, which oxfmt's
     `sortImports.internalPattern` takes;
   - restrictions on importing a project's entry points, with
