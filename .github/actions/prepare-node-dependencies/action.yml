@@ -5,6 +5,9 @@ inputs:
   node-version:
     description: "The Node.js version to use"
     required: false
+  working-directory:
+    description: "Yarn project directory relative to the repository root"
+    default: "."
 
 runs:
   using: "composite"
@@ -29,13 +32,14 @@ runs:
       id: yarn-cache
       uses: actions/cache/restore@v6
       with:
-        path: .yarn/cache
-        key: yarn-packages-v1-${{ steps.platform.outputs.id }}-${{ hashFiles('.yarnrc.yml', '.yarn/releases/**') }}-${{ hashFiles('yarn.lock') }}
+        path: ${{ inputs.working-directory }}/.yarn/cache
+        key: yarn-packages-v1-${{ inputs.working-directory }}-${{ steps.platform.outputs.id }}-${{ hashFiles(format('{0}/.yarnrc.yml', inputs.working-directory), format('{0}/.yarn/releases/**', inputs.working-directory)) }}-${{ hashFiles(format('{0}/yarn.lock', inputs.working-directory)) }}
         restore-keys: |
-          yarn-packages-v1-${{ steps.platform.outputs.id }}-${{ hashFiles('.yarnrc.yml', '.yarn/releases/**') }}-
+          yarn-packages-v1-${{ inputs.working-directory }}-${{ steps.platform.outputs.id }}-${{ hashFiles(format('{0}/.yarnrc.yml', inputs.working-directory), format('{0}/.yarn/releases/**', inputs.working-directory)) }}-
 
     - name: Install dependencies
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: yarn install --immutable --inline-builds
 
     # Save before checks so test failures don't discard downloaded packages.
@@ -45,5 +49,5 @@ runs:
       if: steps.yarn-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@v6
       with:
-        path: .yarn/cache
+        path: ${{ inputs.working-directory }}/.yarn/cache
         key: ${{ steps.yarn-cache.outputs.cache-primary-key }}

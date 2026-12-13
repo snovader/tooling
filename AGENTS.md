@@ -373,7 +373,9 @@ intent, not a requirement to preserve every detail.
   `yarn format:write` and `yarn lint:write` fix what they can.
   `.github/workflows/ci.yml` runs the same checks in CI, and the tests on Node
   24.12.0, 26.0.0, and the latest Node 24 and 26 on Ubuntu, and on the latest
-  Node 26 on macOS, whose runners are scarce. Its `Checks` job passes when every
+  Node 26 on macOS, whose runners are scarce. Its `Pack` job packs each package
+  once, and the test jobs install those tarballs, which `SNOVADER_PACKED` names
+  for `pack`, rather than packing their own. Its `Checks` job passes when every
   other job passed, and is the check that `main`'s ruleset requires of a pull
   request.
 - Use the Yarn release in `.yarn/releases`, which `.yarnrc.yml` names. The
@@ -395,8 +397,10 @@ intent, not a requirement to preserve every detail.
   `package.json` in a pull request, then publish a release whose tag names the
   package's directory and the version, as `tsconfig/v1.2.3`.
   `.github/workflows/release.yml` checks that the tag names the version, runs
-  `ci.yml` on the tag, and publishes the package with `yarn npm publish`,
-  through npm's trusted publishing, with provenance. The job runs in the `npm`
+  `ci.yml` on the tag, and publishes the tarball that its `Pack` job packed and
+  its tests installed, with `npm publish <tarball>`, through npm's trusted
+  publishing, with provenance. `yarn npm publish` would pack the package again,
+  and publish a build that no test ran on. The job runs in the `npm`
   environment, which waits for the owner's approval. A release marked as a
   pre-release goes under npm's `next` tag, and others under `latest`. The
   repository's rules keep `*/v*` tags from being moved or deleted, so a release
@@ -410,4 +414,12 @@ intent, not a requirement to preserve every detail.
   command, which fails under any other package manager.
   `yarn workspace <name> pack --dry-run` lists the files that a package
   publishes.
+- The steps that pack, take, and publish the tarballs are composite actions in
+  `.github/actions`, with `prepare-node-dependencies`, for benk, hypotes, and
+  tssql to use by this repository's name and a commit. They run in the calling
+  job, so npm's trusted publisher still names the caller's `release.yml`: a
+  reusable workflow in this repository would publish under a workflow that the
+  caller's publisher can't name. A change to one reaches the others when they
+  take the commit, so keep their inputs compatible, or say in the pull request
+  what a caller changes.
 - Nothing publishes on a push or in the checks.
