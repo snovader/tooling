@@ -24,16 +24,14 @@ runs:
         mkdir -p "$RUNNER_TEMP/packed"
         yarn workspaces foreach --all --no-private pack --out "$RUNNER_TEMP/packed/%s.tgz"
 
-    # Each tarball has to hold the files that its package.json names, and npm,
-    # which publishes it, has to read it
+    # Each tarball has to hold the files that its package.json names. A dry
+    # run of `npm publish` can't join this: it fails for a version that's
+    # published already, which most runs pack.
     - name: Check the tarballs
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: |
         yarn check-tarball "$RUNNER_TEMP"/packed/*.tgz
-        for tarball in "$RUNNER_TEMP"/packed/*.tgz; do
-          npm publish --dry-run --provenance=false --access public "$tarball"
-        done
         (cd "$RUNNER_TEMP/packed" && node -e "for (const file of fs.readdirSync('.')) console.log(crypto.hash('sha256', fs.readFileSync(file)), file)")
 
     - name: Upload the tarballs
