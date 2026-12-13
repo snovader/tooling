@@ -6,7 +6,9 @@ import { after, before, describe, it, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { RuleTester } from 'oxlint/plugins-dev';
 import {
+    atInstalledVersion,
     createSandbox,
+    installedVersion,
     installNodeModules,
     installPnp,
     pack,
@@ -41,7 +43,7 @@ const tarball = pack('@snovader/oxc-config', sandbox);
 // The consumer installs the package, and hypotes for its preset, and runs
 // the repository's oxfmt and oxlint. oxlint finds both type-aware linters in
 // the repository's binaries, and runs tsrs-lint rather than tsgolint
-installNodeModules(consumer, [tarball, 'hypotes@0.3.1']);
+installNodeModules(consumer, [tarball, atInstalledVersion('hypotes')]);
 const BIN = join(ROOT, 'node_modules/.bin');
 const consumerOptions: Options = {
     cwd: consumer,
@@ -1071,7 +1073,7 @@ describe('packed configurations under Yarn PnP', () => {
             {
                 dependencies: {
                     '@snovader/oxc-config': `file:${tarball}`,
-                    hypotes: '0.3.1',
+                    hypotes: installedVersion('hypotes'),
                     oxfmt: '^0.79.0',
                     oxlint: '^1.94.0',
                     tsrs: '^7.1.0-beta'

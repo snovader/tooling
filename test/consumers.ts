@@ -56,16 +56,21 @@ export function writeJson(path: string, value: unknown): void {
 }
 
 /**
- * A package from the registry, as `name@version`, at the version that the
- * repository installs. Dependabot updates the repository's dependencies, and
- * can't see a version that a test names.
+ * The version of a package that the repository installs, for a consumer to
+ * install from the registry. Dependabot updates the repository's
+ * dependencies, and can't see a version that a test names.
  */
-export function atInstalledVersion(name: string): string {
+export function installedVersion(name: string): string {
     const manifest = JSON.parse(
         readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8')
     ) as { version: string };
 
-    return `${name}@${manifest.version}`;
+    return manifest.version;
+}
+
+/** A package as `name@version`, at the version that the repository installs */
+export function atInstalledVersion(name: string): string {
+    return `${name}@${installedVersion(name)}`;
 }
 
 /** A directory for a test file's consumers, which it removes after */
