@@ -150,16 +150,16 @@ segment without a source has -1 for the last four.
 
 Chaining reads the input map itself, rather than with Node's `SourceMap`, whose
 construction took most of the time of chaining. On an Apple M2 Pro, on Node
-26.13.1, with a test module of 604 KB of TypeScript and 28,000 lines, the median
+26.13.1, with a test module of 648 KB of TypeScript and 28,000 lines, the median
 calls took:
 
 | Step                                                         | Time   |
 | ------------------------------------------------------------ | ------ |
 | Split oxc's inline map off its output, 1.8 MB in all         | 1.1 ms |
-| Decode oxc's map of it, 422 KB of mappings                   | 2.0 ms |
-| Decode magic-string's map of hoisting it, 1.7 MB of mappings | 11 ms  |
-| Chain oxc's map through magic-string's, as node-hooks does   | 20 ms  |
-| Chain magic-string's map through oxc's, as hypotes does      | 7 ms   |
+| Decode oxc's map of it, 381 KB of mappings                   | 1.9 ms |
+| Decode magic-string's map of hoisting it, 1.5 MB of mappings | 8 ms   |
+| Chain oxc's map through magic-string's, as node-hooks does   | 17 ms  |
+| Chain magic-string's map through oxc's, as hypotes does      | 8 ms   |
 
 Each segment keeps the index of its name, which takes a decode 1.08 times as
 long as one that leaves names out.
