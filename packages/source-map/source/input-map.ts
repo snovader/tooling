@@ -1,12 +1,15 @@
 import { decodeMappings, decodeMovedMappings, type Lines } from './mappings.ts';
 
-/** The fields of a map of one module that chaining reads */
+/**
+ * The fields of a map of one module that chaining reads. Null names or
+ * contents are the same as none, as some tools write them.
+ */
 export interface ModuleSourceMap {
     sources: Array<string | null>;
     mappings: string;
-    names?: string[];
+    names?: string[] | null;
     sourceRoot?: string;
-    sourcesContent?: Array<string | null>;
+    sourcesContent?: Array<string | null> | null;
 }
 
 /** A map of a part of a module, from where the part starts */
@@ -81,8 +84,8 @@ function isModuleSourceMap(value: unknown): value is ModuleSourceMap {
     return (
         typeof mappings === 'string' &&
         Array.isArray(sources) &&
-        (names === undefined || Array.isArray(names)) &&
-        (sourcesContent === undefined || Array.isArray(sourcesContent))
+        (names == null || Array.isArray(names)) &&
+        (sourcesContent == null || Array.isArray(sourcesContent))
     );
 }
 
@@ -97,7 +100,7 @@ export function indexSourceMap(map: InputSourceMap): MapIndex {
         return {
             lines: decodeMappings(map.mappings),
             sources: map.sources,
-            sourcesContent: map.sourcesContent,
+            sourcesContent: map.sourcesContent ?? undefined,
             names: map.names ?? [],
             sourceRoot:
                 typeof map.sourceRoot === 'string' ? map.sourceRoot : undefined

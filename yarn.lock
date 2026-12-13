@@ -578,6 +578,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@snovader/node-hooks@workspace:packages/node-hooks"
   dependencies:
+    "@snovader/source-map": "workspace:^"
     "@snovader/tsconfig": "workspace:^"
     oxc-transform: "npm:^0.162.0"
     rolldown: "npm:^1.3.4"
@@ -615,7 +616,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@snovader/source-map@workspace:packages/source-map":
+"@snovader/source-map@workspace:^, @snovader/source-map@workspace:packages/source-map":
   version: 0.0.0-use.local
   resolution: "@snovader/source-map@workspace:packages/source-map"
   dependencies:

@@ -77,6 +77,17 @@ describe('splitInlineSourceMap', () => {
         assert.deepEqual(splitInlineSourceMap(`${code}${mapComment(map)}`), { code, map });
     });
 
+    test('splits a map whose names and contents are null, as one without them', () => {
+        const code = 'export const a = 1;\n';
+        const nulls = { ...map, names: null, sourcesContent: null };
+        const split = splitInlineSourceMap(code + mapComment(nulls));
+        assert.deepEqual(split, { code, map: nulls });
+
+        const index = indexSourceMap(split.map);
+        assert.deepEqual(index.names, []);
+        assert.equal(index.sourcesContent, undefined);
+    });
+
     test('leaves code without a map as it is', () => {
         for (const source of ['', 'export const a = 1;\n', 'const b = a\n', 'const c = d']) {
             assert.deepEqual(splitInlineSourceMap(source), { code: source, map: undefined });
