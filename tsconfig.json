@@ -10,6 +10,8 @@
         "packages/node-hooks/source",
         "packages/oxc-config/scripts",
         "packages/oxc-config/source",
+        "packages/source-map/scripts",
+        "packages/source-map/source",
         "test"
     ]
 }

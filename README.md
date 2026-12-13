@@ -1,17 +1,18 @@
 # snovader tooling
 
 Shared configuration and Node module hooks for TypeScript projects, published
-under the `@snovader` scope as three packages, each with a version of its own:
+under the `@snovader` scope as four packages, each with a version of its own:
 
 | Package                                     | What it has                                                                               |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | [@snovader/tsconfig](packages/tsconfig)     | TypeScript 7 configurations for Node, browsers, workers, and Preact                       |
 | [@snovader/oxc-config](packages/oxc-config) | oxfmt and oxlint configurations, with presets for Vitest, hypotes, and Preact             |
 | [@snovader/node-hooks](packages/node-hooks) | Node module hooks: TypeScript stripped with oxc, byte imports, Yarn PnP, and package maps |
+| [@snovader/source-map](packages/source-map) | Source maps chained through a module's inline map, for load hooks                         |
 
 The configurations hold what suits any project. A project extends them, and adds
 its own paths and exceptions. `@snovader/oxc-config` needs Node 26 or later, and
-`@snovader/node-hooks` Node 24.12 or later.
+`@snovader/node-hooks` and `@snovader/source-map` Node 24.12 or later.
 
 ## Quick start
 

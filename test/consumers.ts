@@ -2,7 +2,7 @@
 // and the commands that the tests run in them
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,6 +53,24 @@ export function succeed(
 
 export function writeJson(path: string, value: unknown): void {
     writeFileSync(path, `${JSON.stringify(value, null, 4)}\n`);
+}
+
+/**
+ * The version of a package that the repository installs, for a consumer to
+ * install from the registry. Dependabot updates the repository's
+ * dependencies, and can't see a version that a test names.
+ */
+export function installedVersion(name: string): string {
+    const manifest = JSON.parse(
+        readFileSync(join(ROOT, 'node_modules', name, 'package.json'), 'utf8')
+    ) as { version: string };
+
+    return manifest.version;
+}
+
+/** A package as `name@version`, at the version that the repository installs */
+export function atInstalledVersion(name: string): string {
+    return `${name}@${installedVersion(name)}`;
 }
 
 /** A directory for a test file's consumers, which it removes after */
