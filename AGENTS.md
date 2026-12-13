@@ -263,6 +263,10 @@ intent, not a requirement to preserve every detail.
 - Each package has a test file of its own in `test/`, which packs it once, in a
   sandbox that it removes after its tests, as
   [Shared configuration](#shared-configuration) describes.
+- A test that installs a package from the registry takes its version from the
+  repository's own installation, with `atInstalledVersion()`, as the test of
+  node-hooks with hypotes does. The package is a development dependency of the
+  root, so Dependabot updates it, where it can't see a version in a test.
 - Use generic shapes in examples and tests, rather than the formats of any one
   application.
 - Use meaningful test names and keep grouping shallow. Add `describe` blocks

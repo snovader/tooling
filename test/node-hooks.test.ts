@@ -13,6 +13,7 @@ import { dirname, join, sep } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import {
+    atInstalledVersion,
     createSandbox,
     installNodeModules,
     pack,
@@ -3025,11 +3026,12 @@ describe("with hypotes' module mocks", () => {
     // a source map of its own, which the TypeScript hook maps through when
     // it runs first, and which maps through the TypeScript hook's otherwise
     const directory = join(sandbox, 'hypotes-consumer');
+    // hypotes, and its optional peer dependencies that hoist vi.mock()
     installNodeModules(directory, [
         tarball,
-        'hypotes@0.3.1',
-        'oxc-parser@0.162.0',
-        'magic-string@1.4.5'
+        atInstalledVersion('hypotes'),
+        atInstalledVersion('oxc-parser'),
+        atInstalledVersion('magic-string')
     ]);
     writeFiles(directory, {
         'greet.ts':

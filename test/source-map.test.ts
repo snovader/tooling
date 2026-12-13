@@ -370,10 +370,11 @@ test("ChainedNames takes the input segment's name, or else the segment's own", (
             names.indexOf(-1, 'own'),
             names.indexOf(-1, undefined),
             names.indexOf(5, 'own'),
+            names.indexOf(5, undefined),
             names.indexOf(1, undefined),
             names.indexOf(0, undefined)
         ],
-        [0, 1, -1, -1, 0, 2]
+        [0, 1, -1, 1, -1, 0, 2]
     );
     assert.deepEqual(names.names(), ['b', 'own', 'a']);
 });

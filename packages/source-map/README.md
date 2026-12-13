@@ -125,7 +125,8 @@ encoder, as hypotes does.
 
 Invalid mappings decode to positions that map nowhere useful, rather than
 throwing, as Node's own decoding does. A segment whose source the input map
-doesn't have gets -1 from `ChainedSources.indexOf()`.
+doesn't have gets -1 from `ChainedSources.indexOf()`. One whose name the input
+map doesn't have keeps its own.
 
 ## API
 

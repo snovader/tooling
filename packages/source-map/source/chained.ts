@@ -63,11 +63,12 @@ export class ChainedNames {
 
     /**
      * The index in the chained map of the name of a segment: the name of the
-     * input's segment that it maps through, at that index, or else its own.
-     * -1 where neither has a name.
+     * input's segment that it maps through, at that index, or else its own,
+     * as where the input has no name there. -1 where neither has a name.
      */
     indexOf(inputName: number, ownName: string | undefined): number {
-        const name = inputName === -1 ? ownName : this.#input.names[inputName];
+        // -1, for no name, is out of range too
+        const name = this.#input.names[inputName] ?? ownName;
         if (name == null) {
             return -1;
         }
