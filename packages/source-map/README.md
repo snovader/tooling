@@ -156,10 +156,10 @@ calls took:
 | Step                                                         | Time   |
 | ------------------------------------------------------------ | ------ |
 | Split oxc's inline map off its output, 1.8 MB in all         | 1.1 ms |
-| Decode oxc's map of it, 381 KB of mappings                   | 1.8 ms |
-| Decode magic-string's map of hoisting it, 1.5 MB of mappings | 10 ms  |
-| Chain oxc's map through magic-string's, as node-hooks does   | 20 ms  |
-| Chain magic-string's map through oxc's, as hypotes does      | 5–9 ms |
+| Decode oxc's map of it, 381 KB of mappings                   | 1.9 ms |
+| Decode magic-string's map of hoisting it, 1.5 MB of mappings | 8 ms   |
+| Chain oxc's map through magic-string's, as node-hooks does   | 17 ms  |
+| Chain magic-string's map through oxc's, as hypotes does      | 8 ms   |
 
 Each segment keeps the index of its name, which takes a decode 1.08 times as
 long as one that leaves names out.
