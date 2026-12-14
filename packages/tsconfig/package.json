@@ -1,6 +1,6 @@
 {
     "name": "@snovader/tsconfig",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Shared TypeScript compiler configurations.",
     "license": "MIT",
     "type": "module",
