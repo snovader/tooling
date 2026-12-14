@@ -32,23 +32,35 @@ jobs:
       - name: Prepare dependencies
         uses: ./.github/actions/prepare-node-dependencies
 
-      - name: Find the scripts
-        id: scripts
-        run: node -p "'names=' + JSON.stringify(Object.keys(require('./package.json').scripts))" >> "$GITHUB_OUTPUT"
-
       - name: Run format check
         run: yarn format:check
 
       - name: Run lint check
         run: yarn lint:check
 
-      # Once package.json has a `typecheck` script
       - name: Run type check
-        if: contains(fromJSON(steps.scripts.outputs.names), 'typecheck')
         run: yarn typecheck
+
+  # Packs each package once. The tests install these tarballs on each platform
+  # and version of Node, and the release workflow publishes them, so what's
+  # published is what was tested.
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout GitHub repo
+        uses: actions/checkout@v7
+
+      - name: Prepare dependencies
+        uses: ./.github/actions/prepare-node-dependencies
+
+      - name: Pack the packages
+        uses: ./.github/actions/pack-packages
 
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node_version }})
+    needs: pack
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -79,8 +91,11 @@ jobs:
         with:
           node-version: ${{ matrix.node_version }}
 
-      # Packs each package, installs the tarballs in temporary npm and Yarn PnP
-      # projects, and runs the tools on them
+      - name: Take the packed packages
+        uses: ./.github/actions/use-packed-packages
+
+      # Installs the tarballs that the Pack job packed in temporary npm and
+      # Yarn PnP projects, and runs the tools on them
       - name: Run tests
         run: yarn test
 
@@ -88,7 +103,7 @@ jobs:
   # job passed.
   checks:
     name: Checks
-    needs: [verify, test]
+    needs: [verify, pack, test]
     # Runs after a failure too, since GitHub counts a skipped required check as
     # passed
     if: always()

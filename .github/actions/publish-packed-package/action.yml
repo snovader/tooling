@@ -1,0 +1,61 @@
+name: "Publish Packed Package"
+description: "Publish to npm the tarball of one package that Pack Packages uploaded, which the tests ran on, through npm's trusted publishing"
+
+# The job needs `id-token: write`, and Node with npm 11.5.1 or later. It
+# needs neither the repository's dependencies nor a token. The steps run in the
+# calling job, so npm's trusted publisher names the caller's workflow.
+
+inputs:
+  name:
+    description: "The package's name, as @scope/name"
+    required: true
+  version:
+    description: "The version that the release's tag names, which the tarball has to have"
+    required: true
+  dist-tag:
+    description: "The npm tag to publish under"
+    default: "latest"
+  artifact:
+    description: "The name of the artifact that holds the tarballs"
+    default: "packed"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download the tarballs
+      uses: actions/download-artifact@v8
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/packed
+
+    - name: Check that the tarball is the package's, at the version
+      id: tarball
+      shell: bash
+      run: |
+        tarball="$RUNNER_TEMP/packed/${NAME//\//-}.tgz"
+        if [[ ! -f "$tarball" ]]; then
+          echo "::error::The artifact has no tarball of $NAME"
+          exit 1
+        fi
+        packed="$(tar -xzOf "$tarball" package/package.json | node -p "const { name, version } = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); name + '@' + version")"
+        if [[ "$packed" != "$NAME@$VERSION" ]]; then
+          echo "::error::The tarball is of $packed, and the release of $NAME@$VERSION"
+          exit 1
+        fi
+        node -e "console.log(crypto.hash('sha256', fs.readFileSync(process.argv[1])), process.argv[1])" "$tarball"
+        echo "path=$tarball" >> "$GITHUB_OUTPUT"
+      env:
+        NAME: ${{ inputs.name }}
+        VERSION: ${{ inputs.version }}
+
+    # npm takes the tarball as it is, where `yarn npm publish` would pack the
+    # package again. It exchanges the job's OIDC token for one that publishes
+    # the package, which needs npm 11.5.1.
+    - name: Publish to npm
+      shell: bash
+      run: |
+        echo "npm $(npm --version)"
+        npm publish "$TARBALL" --access public --provenance --tag "$DIST_TAG"
+      env:
+        TARBALL: ${{ steps.tarball.outputs.path }}
+        DIST_TAG: ${{ inputs.dist-tag }}

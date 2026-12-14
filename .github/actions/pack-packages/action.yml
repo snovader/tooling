@@ -1,0 +1,42 @@
+name: "Pack Packages"
+description: "Pack each public workspace with Yarn once, check the tarballs, and upload them for the jobs that test and publish them"
+
+# Needs the dependencies installed, with @snovader/pack among them, whose
+# check-tarball it runs
+
+inputs:
+  working-directory:
+    description: "Yarn project directory relative to the repository root"
+    default: "."
+  artifact:
+    description: "The name of the artifact that holds the tarballs"
+    default: "packed"
+
+runs:
+  using: "composite"
+  steps:
+    # Each package's `prepack` builds it. `%s` is the package's name, with a
+    # dash for its slash, which @snovader/pack's `pack` looks for.
+    - name: Pack each public workspace
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/packed"
+        yarn workspaces foreach --all --no-private pack --out "$RUNNER_TEMP/packed/%s.tgz"
+
+    # Each tarball has to hold the files that its package.json names. A dry
+    # run of `npm publish` can't join this: it fails for a version that's
+    # published already, which most runs pack.
+    - name: Check the tarballs
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        yarn check-tarball "$RUNNER_TEMP"/packed/*.tgz
+        (cd "$RUNNER_TEMP/packed" && node -e "for (const file of fs.readdirSync('.')) console.log(crypto.hash('sha256', fs.readFileSync(file)), file)")
+
+    - name: Upload the tarballs
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/packed/*.tgz
+        if-no-files-found: error

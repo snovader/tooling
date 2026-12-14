@@ -186,7 +186,8 @@ checks that CI runs.
 Each package is released on its own, by a release on GitHub whose tag names the
 package's directory and its version, as `oxc-config/v0.2.0`.
 `.github/workflows/release.yml` checks the tag, runs CI on it, and publishes the
-package to npm. [`AGENTS.md`](AGENTS.md#releasing) has the steps.
+tarball that CI packed and tested to npm. [`AGENTS.md`](AGENTS.md#releasing) has
+the steps.
 
 ## License
 
