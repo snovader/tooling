@@ -3,14 +3,9 @@
     // exports, beside rolldown's bundles in `dist`. tsc writes those of the
     // internal modules too, which the package's `files` leave out, as no
     // entry point's declarations import them.
-    "extends": "@snovader/tsconfig/node",
-    "compilerOptions": {
-        "declaration": true,
-        "emitDeclarationOnly": true,
-        "noEmit": false,
-        "outDir": "dist",
-        "rewriteRelativeImportExtensions": true,
-        "rootDir": "source"
-    },
+    "extends": [
+        "@snovader/tsconfig/node",
+        "@snovader/tsconfig/dist"
+    ],
     "include": ["source"]
 }

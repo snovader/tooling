@@ -1,0 +1,10 @@
+{
+    "compilerOptions": {
+        "declaration": true,
+        "emitDeclarationOnly": true,
+        "noEmit": false,
+        "outDir": "${configDir}/dist",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir": "${configDir}/source"
+    }
+}

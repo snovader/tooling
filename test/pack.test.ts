@@ -191,6 +191,31 @@ test('pack refuses a package whose publishConfig exports other subpaths or comma
     );
 });
 
+test('pack outside a Yarn script runs the yarnPath of the nearest .yarnrc.yml that names one', () => {
+    const outer = join(sandbox, 'yarn-path');
+    const inner = join(outer, 'inner');
+    mkdirSync(inner, { recursive: true });
+    writeFileSync(
+        join(outer, 'fake-yarn.cjs'),
+        "console.log('fake yarn', ...process.argv.slice(2));\nprocess.exitCode = 1;\n"
+    );
+    writeFileSync(join(outer, '.yarnrc.yml'), 'yarnPath: "./fake-yarn.cjs"\n');
+    writeFileSync(join(inner, '.yarnrc.yml'), 'enableTelemetry: false\n');
+    writeJson(join(inner, 'package.json'), { name: 'yarn-path', version: '1.0.0' });
+    // Without a yarn on the path, which would read the outer yarnPath itself
+    const emptyPath = join(sandbox, 'empty-path');
+    mkdirSync(emptyPath);
+
+    const result = evaluate(
+        `import { pack } from '@snovader/pack';
+        process.chdir(${JSON.stringify(inner)});
+        pack('.', ${JSON.stringify(sandbox)});`,
+        { PATH: emptyPath, npm_config_user_agent: undefined, npm_execpath: undefined }
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /fake yarn pack --out /);
+});
+
 test('a Yarn PnP project that installPnp creates imports the packed package', () => {
     const directory = join(sandbox, 'pnp-consumer');
     installPnp(directory, { dependencies: { '@snovader/pack': `file:${tarball}` } });

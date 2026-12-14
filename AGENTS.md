@@ -21,15 +21,15 @@ intent, not a requirement to preserve every detail.
   hoisting alike. `inline.ts` splits and appends inline maps, `mappings.ts`
   decodes, searches, and encodes mappings, `input-map.ts` validates and indexes
   the map that a hook chains through, and `chained.ts` numbers the chained map's
-  sources and names. `@snovader/pack` is for a package that names its source in
-  package.json and its build in `publishConfig`, as these do, and benk, hypotes,
-  and tssql. `require-yarn.ts` keeps other package managers from packing one,
-  `tarball.ts` checks that a tarball holds what its manifest names, `pack.ts`
-  packs one or takes the tarball that was packed, and `consumers.ts` installs
-  tarballs in temporary projects. It has what any such package's tests need, and
-  nothing of this repository's: the tests' own helpers stay in
-  `test/consumers.ts`. Keep what both callers do there, and only what differs,
+  sources and names. Keep what both callers do there, and only what differs,
   such as how hypotes takes decoded mappings from magic-string, in theirs.
+  `@snovader/pack` is for a package that names its source in package.json and
+  its build in `publishConfig`, as these do, and benk, hypotes, and tssql.
+  `require-yarn.ts` keeps other package managers from packing one, `tarball.ts`
+  checks that a tarball holds what its manifest names, `pack.ts` packs one or
+  takes the tarball that was packed, and `consumers.ts` installs tarballs in
+  temporary projects. It has what any such package's tests need, and nothing of
+  this repository's: the tests' own helpers stay in `test/consumers.ts`.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -131,7 +131,11 @@ intent, not a requirement to preserve every detail.
   an environment or a framework. What depends on the project stays in the
   project's configuration, rather than in a package or one of its presets:
   - the paths that the tools ignore, and the files that TypeScript checks, with
-    `rootDir`, `outDir`, and `references`;
+    `rootDir`, `outDir`, and `references`. `@snovader/tsconfig/dist` is the one
+    exception. It sets `rootDir` and `outDir` to `source` and `dist` under
+    `${configDir}`, since every package that publishes from source has that
+    layout, and its exports and the tests of its tarball assume it. The files
+    stay the project's;
   - the names that a project imports itself by, which oxfmt's
     `sortImports.internalPattern` takes;
   - restrictions on importing a project's entry points, with

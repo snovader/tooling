@@ -1,7 +1,7 @@
 # snovader tooling
 
 Shared configuration and Node module hooks for TypeScript projects, published
-under the `@snovader` scope as four packages, each with a version of its own:
+under the `@snovader` scope as five packages, each with a version of its own:
 
 | Package                                     | What it has                                                                               |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -121,7 +121,8 @@ the project's own configuration:
 
 - the paths that oxfmt and oxlint ignore (`ignorePatterns`), and the files that
   TypeScript checks (`include`, `exclude`, `files`), with `rootDir`, `outDir`,
-  and `references`;
+  and `references`. `@snovader/tsconfig/dist` is the exception: it sets
+  `rootDir` and `outDir` for a package that publishes `dist/` from `source/`;
 - the names that the project imports itself by, which oxfmt sorts after other
   packages (`sortImports.internalPattern`);
 - the imports that it restricts, such as of its own entry points from inside its
