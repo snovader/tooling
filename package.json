@@ -18,7 +18,7 @@
     "@snovader/oxc-config": "workspace:^",
     "@snovader/pack": "workspace:^",
     "@snovader/tsconfig": "workspace:^",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "hypotes": "^0.3.1",
     "magic-string": "^1.4.5",
     "oxc-parser": "^0.162.0",
