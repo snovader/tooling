@@ -1,0 +1,14 @@
+{
+    // The modules that the package publishes, which tsc compiles to `dist`
+    // with their declarations, and which the exports and the bin of
+    // package.json's publishConfig name
+    "extends": [
+        "@snovader/tsconfig/node",
+        "@snovader/tsconfig/dist"
+    ],
+    "compilerOptions": {
+        // tsc compiles the modules too: nothing bundles them
+        "emitDeclarationOnly": false
+    },
+    "include": ["source"]
+}

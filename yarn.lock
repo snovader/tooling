@@ -743,6 +743,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@snovader/node-hooks@workspace:packages/node-hooks"
   dependencies:
+    "@snovader/pack": "workspace:^"
     "@snovader/source-map": "workspace:^"
     "@snovader/tsconfig": "workspace:^"
     oxc-transform: "npm:^0.162.0"
@@ -755,6 +756,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@snovader/oxc-config@workspace:packages/oxc-config"
   dependencies:
+    "@snovader/pack": "workspace:^"
     "@snovader/tsconfig": "workspace:^"
     oxfmt: "npm:^0.82.0"
     oxlint: "npm:^1.97.0"
@@ -781,10 +783,23 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@snovader/pack@workspace:^, @snovader/pack@workspace:packages/pack":
+  version: 0.0.0-use.local
+  resolution: "@snovader/pack@workspace:packages/pack"
+  dependencies:
+    "@snovader/tsconfig": "workspace:^"
+    typescript: "npm:7.0.2"
+  bin:
+    check-tarball: ./source/check-tarball.ts
+    require-yarn: ./source/require-yarn.ts
+  languageName: unknown
+  linkType: soft
+
 "@snovader/source-map@workspace:^, @snovader/source-map@workspace:packages/source-map":
   version: 0.0.0-use.local
   resolution: "@snovader/source-map@workspace:packages/source-map"
   dependencies:
+    "@snovader/pack": "workspace:^"
     "@snovader/tsconfig": "workspace:^"
     typescript: "npm:7.0.2"
   languageName: unknown
@@ -1509,6 +1524,7 @@ __metadata:
   resolution: "snovader-tooling@workspace:."
   dependencies:
     "@snovader/oxc-config": "workspace:^"
+    "@snovader/pack": "workspace:^"
     "@snovader/tsconfig": "workspace:^"
     "@types/node": "npm:^26.6.11"
     hypotes: "npm:^0.3.1"

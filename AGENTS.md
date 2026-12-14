@@ -23,6 +23,13 @@ intent, not a requirement to preserve every detail.
   the map that a hook chains through, and `chained.ts` numbers the chained map's
   sources and names. Keep what both callers do there, and only what differs,
   such as how hypotes takes decoded mappings from magic-string, in theirs.
+  `@snovader/pack` is for a package that names its source in package.json and
+  its build in `publishConfig`, as these do, and benk, hypotes, and tssql.
+  `require-yarn.ts` keeps other package managers from packing one, `tarball.ts`
+  checks that a tarball holds what its manifest names, `pack.ts` packs one or
+  takes the tarball that was packed, and `consumers.ts` installs tarballs in
+  temporary projects. It has what any such package's tests need, and nothing of
+  this repository's: the tests' own helpers stay in `test/consumers.ts`.
 - Search for existing implementations and related abstractions before adding
   code. Always consider reusability and where behavior belongs. Keep a helper
   local when its responsibility is local; share it when it has a coherent role
@@ -150,13 +157,13 @@ intent, not a requirement to preserve every detail.
 - Say why beside each setting whose reason isn't obvious, and beside each rule
   that's turned off, as `oxlint/index.ts` does.
 - Test the configurations and the plugin through the package as it's published.
-  `test/consumers.ts` packs each package with Yarn, which runs its `prepack`,
-  and installs the tarball in a temporary project, with npm into `node_modules`,
-  and in another with Yarn PnP. The tests run the tools there, and check what a
-  consumer sees: oxfmt's output, oxlint's diagnostics and fixes, tsc's errors
-  and `tsc --showConfig`'s options, and what Node prints of a module that loads
-  through the hooks. Add valid examples as well as reported ones, and a
-  regression case for each known failure.
+  `test/consumers.ts` packs each package with `@snovader/pack`, through Yarn,
+  which runs its `prepack`, and installs the tarball in a temporary project,
+  with npm into `node_modules`, and in another with Yarn PnP. The tests run the
+  tools there, and check what a consumer sees: oxfmt's output, oxlint's
+  diagnostics and fixes, tsc's errors and `tsc --showConfig`'s options, and what
+  Node prints of a module that loads through the hooks. Add valid examples as
+  well as reported ones, and a regression case for each known failure.
 - Where a tool can't do what a setting needs, test the limitation, so that the
   test fails once it's gone: the Preact preset's test of signals that hooks
   leave out, and the test that oxlint can't load the plugin from Yarn's zip
@@ -282,11 +289,11 @@ intent, not a requirement to preserve every detail.
 ## Package and runtime
 
 - The packages support the versions of Node that their `engines` name:
-  `@snovader/node-hooks` and `@snovader/source-map` Node 24.12 and later, and
-  `@snovader/oxc-config` Node 26 and later. CI tests the oldest of each, Node
-  24.12.0 and 26.0.0, and the latest Node 24 and 26. Use a built-in only when
-  every version that the package supports has it: Node 24 has no
-  `Map.prototype.getOrInsertComputed`, for one, and TypeScript's `ESNext`
+  `@snovader/node-hooks`, `@snovader/source-map`, and `@snovader/pack` Node
+  24.12 and later, and `@snovader/oxc-config` Node 26 and later. CI tests the
+  oldest of each, Node 24.12.0 and 26.0.0, and the latest Node 24 and 26. Use a
+  built-in only when every version that the package supports has it: Node 24 has
+  no `Map.prototype.getOrInsertComputed`, for one, and TypeScript's `ESNext`
   library doesn't tell.
 - Node runs the repository's TypeScript as it is, by stripping its types: the
   tests, the configurations of oxfmt and oxlint, and the source of
@@ -295,16 +302,18 @@ intent, not a requirement to preserve every detail.
   `.ts` extensions.
 - Name TypeScript and JavaScript files and their folders in kebab-case, as
   `require-yarn.ts`, whatever they export. oxlint checks the files' names.
-- `@snovader/oxc-config`, `@snovader/node-hooks`, and `@snovader/source-map` are
-  written in TypeScript under `source/`, and their `prepack` runs their `build`
-  script. `@snovader/oxc-config`'s and `@snovader/source-map`'s compile the
-  source to `dist/`, with declarations, through `tsconfig.dist.json`.
+- `@snovader/oxc-config`, `@snovader/node-hooks`, `@snovader/source-map`, and
+  `@snovader/pack` are written in TypeScript under `source/`, and their
+  `prepack` runs their `build` script. `@snovader/oxc-config`'s,
+  `@snovader/source-map`'s, and `@snovader/pack`'s compile the source to
+  `dist/`, with declarations, through `tsconfig.dist.json`.
   `@snovader/node-hooks`' bundles each entry point into one module in `dist/`
   with rolldown, through `rolldown.config.ts`. Then tsc writes the declarations
   beside them, through `tsconfig.dist.json`. In this repository, their exports
   name the source; the published package's, in `publishConfig`, name the build.
   A new entry point goes in both, and in `@snovader/node-hooks`'
-  `rolldown.config.ts`.
+  `rolldown.config.ts`. `pack` fails a test's setup where the two disagree, or
+  where the tarball leaves out a file that its manifest names.
 - `@snovader/tsconfig` publishes its JSON files as they are. Extend a preset by
   the subpath that `exports` names; a new preset goes in `exports` and in the
   tests' `SUBPATHS`.
@@ -312,7 +321,9 @@ intent, not a requirement to preserve every detail.
   are optional peer dependencies, which the consumer installs.
   `@snovader/node-hooks` depends only on `oxc-transform`, and
   `@snovader/source-map` on nothing, so that hypotes can bundle it without oxc's
-  native binding. Adding a dependency needs strong justification.
+  native binding. `@snovader/pack` depends on nothing either, and reads a
+  tarball with the system's `tar`. Adding a dependency needs strong
+  justification.
 
 ## Documentation
 
@@ -398,9 +409,9 @@ intent, not a requirement to preserve every detail.
   publishes a package's first version by hand. Then the package's trusted
   publisher names this repository, `release.yml`, and the `npm` environment.
 - Pack and publish only with Yarn, which replaces the exports with those of
-  `publishConfig`. npm keeps the source's, which the package leaves out, so the
-  `prepack` of `@snovader/oxc-config`, `@snovader/node-hooks`, and
-  `@snovader/source-map` fails under any other package manager, in
-  `scripts/require-yarn.ts`. `yarn workspace <name> pack --dry-run` lists the
-  files that a package publishes.
+  `publishConfig`. npm keeps the source's, which the package leaves out, so each
+  such package's `prepack` runs `require-yarn` first, `@snovader/pack`'s
+  command, which fails under any other package manager.
+  `yarn workspace <name> pack --dry-run` lists the files that a package
+  publishes.
 - Nothing publishes on a push or in the checks.

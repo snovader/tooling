@@ -6,11 +6,9 @@
     "include": [
         "*.config.ts",
         "packages/node-hooks/rolldown.config.ts",
-        "packages/node-hooks/scripts",
         "packages/node-hooks/source",
-        "packages/oxc-config/scripts",
+        "packages/pack/source",
         "packages/oxc-config/source",
-        "packages/source-map/scripts",
         "packages/source-map/source",
         "test"
     ]

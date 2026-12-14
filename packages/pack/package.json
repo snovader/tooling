@@ -1,0 +1,58 @@
+{
+  "name": "@snovader/pack",
+  "version": "0.1.0",
+  "description": "Pack a package that publishes its build with Yarn, check the tarball, and install it in temporary projects for tests.",
+  "keywords": [
+    "yarn",
+    "pack",
+    "publishConfig",
+    "tarball",
+    "test"
+  ],
+  "license": "MIT",
+  "author": "snovader",
+  "homepage": "https://github.com/snovader/tooling/tree/main/packages/pack#readme",
+  "bugs": {
+    "url": "https://github.com/snovader/tooling/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/snovader/tooling.git",
+    "directory": "packages/pack"
+  },
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "bin": {
+    "check-tarball": "./source/check-tarball.ts",
+    "require-yarn": "./source/require-yarn.ts"
+  },
+  "exports": {
+    ".": "./source/index.ts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "bin": {
+      "check-tarball": "./dist/check-tarball.js",
+      "require-yarn": "./dist/require-yarn.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.dist.json",
+    "prepack": "node source/require-yarn.ts && yarn build"
+  },
+  "devDependencies": {
+    "@snovader/tsconfig": "workspace:^",
+    "typescript": "7.0.2"
+  }
+}

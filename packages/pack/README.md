@@ -1,0 +1,140 @@
+# @snovader/pack
+
+Packs a package that publishes its build, checks the tarball, and installs it in
+temporary projects, so that a package's tests run on what its users install.
+
+It's for a package that names its TypeScript source in the `exports` and `bin`
+of package.json, so that Node runs the source in the repository, and its build
+in those of `publishConfig`. Only Yarn replaces the former with the latter when
+it packs. Three things go wrong with such a package, each only once it's
+published:
+
+- npm packed it, so the package exports source that it leaves out;
+- an entry point is in `exports` and not in `publishConfig.exports`;
+- the manifest names a file that the build didn't write, or that `files` leaves
+  out.
+
+```sh
+yarn add --dev @snovader/pack
+```
+
+Requires Node.js 24.12 or later, Yarn 4, and the system's `tar`. The package has
+no dependencies. It hasn't run on Windows, where `npm` and `yarn` are command
+scripts that it would have to start through a shell.
+
+## Refusing other package managers
+
+Run `require-yarn` first in the package's `prepack` script, in `package.json`:
+
+```json
+{
+    "scripts": {
+        "build": "rolldown -c && tsc -p tsconfig.dist.json",
+        "prepack": "require-yarn && yarn build"
+    }
+}
+```
+
+`npm pack` and `npm publish` then stop before they build:
+
+```text
+Pack and publish @example/library with Yarn, as `yarn pack` or `yarn npm publish`, which replace the exports of package.json with those of its publishConfig. npm keeps the source's exports, which the package leaves out.
+```
+
+## Testing the tarball
+
+`pack` packs the package in a directory with Yarn, and returns the tarball's
+path. `installNodeModules` and `installPnp` create a project that installs it.
+This `test/package.test.ts` imports the packed package as a user would:
+
+```ts
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+import { installNodeModules, pack, succeed } from '@snovader/pack';
+
+const sandbox = mkdtempSync(join(tmpdir(), 'library-'));
+const consumer = join(sandbox, 'consumer');
+const tarball = pack(join(import.meta.dirname, '..'), sandbox);
+
+installNodeModules(consumer, [tarball]);
+
+after(() => rmSync(sandbox, { recursive: true, force: true }));
+
+test('the packed package imports under plain Node', () => {
+    const output = succeed(
+        process.execPath,
+        [
+            '--input-type=module',
+            '--eval',
+            "console.log(typeof (await import('@example/library')).parse);"
+        ],
+        { cwd: consumer }
+    );
+    assert.equal(output, 'function\n');
+});
+```
+
+Packing builds the package in place, so pack once, in one test file, and before
+the tests rather than in one.
+
+| Function                                     | What it does                                                                                                         |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `pack(directory, into)`                      | Packs the package in `directory` into the directory `into`, checks both ways below, and returns the tarball's path   |
+| `checkPublishConfig(directory)`              | Throws unless `publishConfig` has the subpaths of `exports` and the commands of `bin`, where it has either           |
+| `checkTarball(tarball)`                      | Throws unless the tarball holds each file that its `exports`, `imports`, `bin`, `main` and `types` name              |
+| `readTarball(tarball)`                       | Returns the tarball's `manifest` and its `files`, as `./dist/index.js`                                               |
+| `missingFiles(tarball)`                      | Returns the files that a read tarball's manifest names and it doesn't hold                                           |
+| `installNodeModules(directory, packages)`    | Creates a project that installs tarballs, or `name@version`, with npm, without peer dependencies and install scripts |
+| `installPnp(directory, manifest, settings?)` | Creates a Yarn Plug'n'Play project from the rest of a package.json, where a tarball is `file:<path>`                 |
+| `run(command, args, options)`                | Runs a command to its end, and returns its `status`, `stdout` and `stderr`                                           |
+| `succeed(command, args, options)`            | Runs a command, throws with its output unless it exits with 0, and returns what it printed                           |
+
+`pack` and `installPnp` run the Yarn that runs the tests, as `yarn test` does.
+Outside a script, they run the release that the repository's `.yarnrc.yml` names
+as its `yarnPath`, or else the `yarn` on the path.
+
+A target with a `*`, as `./dist/rules/*.js`, needs one file that matches it. A
+target of `imports` that names another package isn't checked.
+
+## Publishing the tarball that was tested
+
+`yarn npm publish` packs the package again, so what it publishes is another
+build than the one that the tests ran on. To publish the tested one, pack once,
+and give the tests and the release the same file.
+
+1. Pack each package into a directory, under the name that `pack` looks for:
+
+   ```sh
+   yarn workspaces foreach --all --no-private pack --out "$PWD/packed/%s.tgz"
+   ```
+
+   In a repository of one package, that's
+   `yarn pack --out "$PWD/packed/%s.tgz"`.
+
+2. Run the tests with `SNOVADER_PACKED` naming the directory. `pack` then
+   returns the tarball there rather than packing, and throws if it's missing:
+
+   ```sh
+   SNOVADER_PACKED="$PWD/packed" yarn test
+   ```
+
+3. Check the tarballs once more where they're published, and publish them with
+   npm, which takes a tarball as it is:
+
+   ```sh
+   yarn check-tarball packed/*.tgz
+   ```
+
+   ```text
+   @example/library@1.2.3: 14 files, with each that package.json names
+   ```
+
+`check-tarball` exits with 1 and names each missing file otherwise:
+
+```text
+packed/@example-library.tgz leaves out files that its package.json names:
+  exports["./rules/*"]: ./dist/rules/*.js
+```

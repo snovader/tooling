@@ -1,17 +1,21 @@
-// Stops any package manager but Yarn from packing the package, as `prepack`
-// runs this before the build. In this repository, the exports of package.json
-// name the TypeScript source, which the package leaves out, and those of
+#!/usr/bin/env node
+// Stops any package manager but Yarn from packing a package, whose `prepack`
+// runs this before its build. In its repository, the exports and the bin of
+// package.json name the source, which the package leaves out, and those of
 // `publishConfig` name the build. Yarn packs the package with the latter, and
 // npm with the former, so a package that npm packed or published couldn't be
-// imported.
+// imported, nor its commands run.
 import process from 'node:process';
 
 /** What the package manager that runs a script calls itself */
 const userAgent = process.env.npm_config_user_agent ?? '';
 
+/** The package that is being packed, as the package manager names it */
+const name = process.env.npm_package_name ?? 'the package';
+
 if (!userAgent.startsWith('yarn/')) {
     console.error(
-        'Pack and publish @snovader/source-map with Yarn, as `yarn pack` or ' +
+        `Pack and publish ${name} with Yarn, as \`yarn pack\` or ` +
             '`yarn npm publish`, which replace the exports of package.json ' +
             "with those of its publishConfig. npm keeps the source's " +
             'exports, which the package leaves out.'

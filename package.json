@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@snovader/oxc-config": "workspace:^",
+    "@snovader/pack": "workspace:^",
     "@snovader/tsconfig": "workspace:^",
     "@types/node": "^26.6.11",
     "hypotes": "^0.3.1",
