@@ -418,6 +418,28 @@ test('dist preset compiles JavaScript too once emitDeclarationOnly is off, and t
     );
 });
 
+test('dist preset listed before an environment preset writes nothing, without an error', () => {
+    const directory = join(consumer, 'packages/misordered');
+    createPackage(directory);
+    writeJson(join(directory, 'tsconfig.dist.json'), {
+        extends: ['@snovader/tsconfig/dist', '@snovader/tsconfig/node'],
+        include: ['source']
+    });
+    const options: Options = { cwd: directory };
+
+    // The base's noEmit, which the later preset inherits, wins
+    const config = JSON.parse(
+        succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json', '--showConfig'], options)
+    ) as { compilerOptions: CompilerOptions };
+    assert.equal(config.compilerOptions.noEmit, true);
+
+    succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json'], options);
+    assert.deepEqual(
+        filesUnder(directory).filter(name => !name.endsWith('.ts')),
+        ['tsconfig.dist.json', 'tsconfig.json']
+    );
+});
+
 test('consumer settings override shared options and keep paths local', () => {
     configure('@snovader/tsconfig/base', {
         outDir: './local-output',

@@ -134,7 +134,11 @@ of its own. It sets `declaration`, `emitDeclarationOnly`, `noEmit: false` and
 `${configDir}/source` and `${configDir}/dist`.
 [`${configDir}`](https://www.typescriptlang.org/tsconfig/#extends) is the
 directory of the configuration that extends the preset, so the paths are the
-package's. Keep the preset last, as the composite preset.
+package's.
+
+Keep the preset last, as the composite preset. A preset that's listed after it
+sets `noEmit` again, through the base. `tsc -p tsconfig.dist.json` then writes
+nothing, and exits with 0 all the same.
 
 The files stay the package's choice: name them with `include` or `files`. To
 have tsc compile the JavaScript too, where nothing bundles it, add
