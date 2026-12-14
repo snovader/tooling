@@ -7,6 +7,7 @@
     "exports": {
         "./base": "./tsconfig.base.json",
         "./composite": "./tsconfig.composite.json",
+        "./dist": "./tsconfig.dist.json",
         "./node": "./tsconfig.node.json",
         "./isomorphic": "./tsconfig.isomorphic.json",
         "./web": "./tsconfig.web.json",

@@ -29,6 +29,7 @@ interface CompilerOptions {
     allowUnreachableCode?: boolean;
     allowUnusedLabels?: boolean;
     composite?: boolean;
+    declaration?: boolean;
     customConditions?: string[];
     emitDeclarationOnly?: boolean;
     erasableSyntaxOnly?: boolean;
@@ -61,7 +62,8 @@ const PRESETS: Record<string, string> = {
 };
 const SUBPATHS: Record<string, string> = {
     ...PRESETS,
-    composite: 'tsconfig.composite.json'
+    composite: 'tsconfig.composite.json',
+    dist: 'tsconfig.dist.json'
 };
 
 const sandbox = createSandbox();
@@ -329,6 +331,115 @@ test('composite preset listed after an environment preset builds project referen
     assert.ok(!existsSync(join(monorepo, 'server/dist/index.js')));
 });
 
+/** A package that keeps its modules in `source` and its tests beside them */
+function createPackage(directory: string): void {
+    mkdirSync(join(directory, 'source'), { recursive: true });
+    mkdirSync(join(directory, 'test'));
+    writeFileSync(join(directory, 'source/one.ts'), 'export const one: number = 1;\n');
+    writeFileSync(
+        join(directory, 'source/index.ts'),
+        "export { one } from './one.ts';\nexport const answer: number = 42;\n"
+    );
+    writeFileSync(
+        join(directory, 'test/index.ts'),
+        "import { answer } from '../source/index.ts';\nexport const tested: number = answer;\n"
+    );
+    writeJson(join(directory, 'tsconfig.json'), {
+        extends: '@snovader/tsconfig/node',
+        include: ['source', 'test']
+    });
+}
+
+/** The files under a directory, by their paths from it */
+function filesUnder(directory: string): string[] {
+    return readdirSync(directory, { recursive: true, encoding: 'utf8' })
+        .filter(name => name.includes('.'))
+        .sort();
+}
+
+test("dist preset writes a package's declarations from its source to its dist", () => {
+    // Nested, so that the paths can only come from the package's own directory
+    const directory = join(consumer, 'packages/library');
+    createPackage(directory);
+    writeJson(join(directory, 'tsconfig.dist.json'), {
+        extends: ['./tsconfig.json', '@snovader/tsconfig/dist'],
+        include: ['source']
+    });
+    const options: Options = { cwd: directory };
+
+    const config = JSON.parse(
+        succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json', '--showConfig'], options)
+    ) as { compilerOptions: CompilerOptions; files: string[] };
+    assert.equal(config.compilerOptions.rootDir, './source');
+    assert.equal(config.compilerOptions.outDir, './dist');
+    assert.equal(config.compilerOptions.declaration, true);
+    assert.equal(config.compilerOptions.emitDeclarationOnly, true);
+    assert.equal(config.compilerOptions.noEmit, false);
+    assert.deepEqual(config.compilerOptions.types, ['node']);
+    assert.deepEqual(config.files, ['./source/index.ts', './source/one.ts']);
+
+    succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json'], options);
+    assert.deepEqual(filesUnder(join(directory, 'dist')), ['index.d.ts', 'one.d.ts']);
+    // A declaration keeps the import's .ts extension, which TypeScript
+    // resolves to the declaration beside it
+    assert.equal(
+        readFileSync(join(directory, 'dist/index.d.ts'), 'utf8'),
+        "export { one } from './one.ts';\nexport declare const answer: number;\n"
+    );
+
+    // The package's own configuration still checks without writing anything
+    succeed(process.execPath, [TSC, '--project', 'tsconfig.json'], options);
+    assert.deepEqual(
+        filesUnder(directory).filter(name => name.endsWith('.js')),
+        []
+    );
+});
+
+test('dist preset compiles JavaScript too once emitDeclarationOnly is off, and takes files', () => {
+    const directory = join(consumer, 'packages/compiled');
+    createPackage(directory);
+    writeFileSync(join(directory, 'source/unlisted.ts'), 'export const unlisted: number = 0;\n');
+    writeJson(join(directory, 'tsconfig.dist.json'), {
+        extends: ['@snovader/tsconfig/node', '@snovader/tsconfig/dist'],
+        compilerOptions: { emitDeclarationOnly: false },
+        files: ['source/index.ts']
+    });
+
+    succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json'], { cwd: directory });
+    assert.deepEqual(filesUnder(join(directory, 'dist')), [
+        'index.d.ts',
+        'index.js',
+        'one.d.ts',
+        'one.js'
+    ]);
+    assert.equal(
+        readFileSync(join(directory, 'dist/index.js'), 'utf8'),
+        "export { one } from './one.js';\nexport const answer = 42;\n"
+    );
+});
+
+test('dist preset listed before an environment preset writes nothing, without an error', () => {
+    const directory = join(consumer, 'packages/misordered');
+    createPackage(directory);
+    writeJson(join(directory, 'tsconfig.dist.json'), {
+        extends: ['@snovader/tsconfig/dist', '@snovader/tsconfig/node'],
+        include: ['source']
+    });
+    const options: Options = { cwd: directory };
+
+    // The base's noEmit, which the later preset inherits, wins
+    const config = JSON.parse(
+        succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json', '--showConfig'], options)
+    ) as { compilerOptions: CompilerOptions };
+    assert.equal(config.compilerOptions.noEmit, true);
+
+    succeed(process.execPath, [TSC, '--project', 'tsconfig.dist.json'], options);
+    assert.deepEqual(
+        filesUnder(directory).filter(name => !name.endsWith('.ts')),
+        ['tsconfig.dist.json', 'tsconfig.json']
+    );
+});
+
 test('consumer settings override shared options and keep paths local', () => {
     configure('@snovader/tsconfig/base', {
         outDir: './local-output',
@@ -408,4 +519,14 @@ test('Yarn PnP resolves preset subpaths and inherits materialized presets', () =
         readFileSync(join(directory, 'dist/example.d.ts'), 'utf8'),
         'export declare const answer: number;\n'
     );
+    // The dist preset's paths are the extending package's, not the copy's
+    const library = join(directory, 'library');
+    mkdirSync(join(library, 'source'), { recursive: true });
+    writeFileSync(join(library, 'source/index.ts'), 'export const answer: number = 42;\n');
+    writeJson(join(library, 'tsconfig.dist.json'), {
+        extends: ['../.cache/tsconfig/tsconfig.base.json', '../.cache/tsconfig/tsconfig.dist.json'],
+        include: ['source']
+    });
+    succeed(process.execPath, [YARN, 'tsc', '--project', 'library/tsconfig.dist.json'], options);
+    assert.deepEqual(emitted(join(library, 'dist')), ['index.d.ts']);
 });
