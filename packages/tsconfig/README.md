@@ -31,6 +31,7 @@ Extend a preset by its package subpath:
 | `@snovader/tsconfig/cloudflare-workers`      | `tsconfig.cloudflare-workers.json`      | Base plus Cloudflare Worker ambient types                                    |
 | `@snovader/tsconfig/cloudflare-workers/test` | `tsconfig.cloudflare-workers-test.json` | Workers plus Cloudflare Vitest plugin types                                  |
 | `@snovader/tsconfig/composite`               | `tsconfig.composite.json`               | Declaration-only composite builds, listed after another preset               |
+| `@snovader/tsconfig/dist`                    | `tsconfig.dist.json`                    | Declarations from `source/` to `dist/`, listed after another preset          |
 
 The package `exports` only these subpaths. Package paths to the files, such as
 `@snovader/tsconfig/tsconfig.node.json`, do not resolve. The file names matter
@@ -113,6 +114,37 @@ import extensions that the base allows:
 Add `"declaration": true` for declaration files. Projects whose sources import
 `.js` paths can set `allowImportingTsExtensions: false` instead of rewriting.
 
+## Declarations of a published package
+
+For a package that keeps its modules in `source/` and publishes `dist/`, list
+the dist preset after the package's own configuration, in a `tsconfig.dist.json`
+beside it:
+
+```json
+{
+    "extends": ["./tsconfig.json", "@snovader/tsconfig/dist"],
+    "include": ["source"]
+}
+```
+
+`tsc -p tsconfig.dist.json` then writes `dist/index.d.ts` for `source/index.ts`,
+beside the JavaScript that a bundler writes there. The preset has no `extends`
+of its own. It sets `declaration`, `emitDeclarationOnly`, `noEmit: false` and
+`rewriteRelativeImportExtensions`, with `rootDir` and `outDir` as
+`${configDir}/source` and `${configDir}/dist`.
+[`${configDir}`](https://www.typescriptlang.org/tsconfig/#extends) is the
+directory of the configuration that extends the preset, so the paths are the
+package's.
+
+Keep the preset last, as the composite preset. A preset that's listed after it
+sets `noEmit` again, through the base. `tsc -p tsconfig.dist.json` then writes
+nothing, and exits with 0 all the same.
+
+The files stay the package's choice: name them with `include` or `files`. To
+have tsc compile the JavaScript too, where nothing bundles it, add
+`"emitDeclarationOnly": false`. A package with another layout sets `rootDir` and
+`outDir` itself, as [Emitting JavaScript](#emitting-javascript) shows.
+
 ## Project references
 
 For a monorepo built with `tsc --build`, list the composite preset after the
@@ -141,8 +173,10 @@ TypeScript writes only build information. For JavaScript output as well, add
 
 Declare `include`, `exclude`, `files`, `references`, `rootDir`, `outDir`,
 `tsBuildInfoFile`, module conditions, and application typings in the consuming
-repository. Relative paths are resolved from the config that declares them.
-`types` and other arrays replace inherited arrays rather than appending.
+repository. Relative paths are resolved from the config that declares them. Only
+the dist preset names paths, `source` and `dist`, which it takes from the
+extending configuration's directory. `types` and other arrays replace inherited
+arrays rather than appending.
 
 The shared base does not choose JSX behavior outside the Preact preset or
 application-specific module conditions. Set these locally when needed.
