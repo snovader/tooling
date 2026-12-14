@@ -94,15 +94,16 @@ export function yarn(args: string[], options: RunOptions): string {
 function checkedInYarn(directory: string): string | undefined {
     const settings = join(directory, '.yarnrc.yml');
     if (existsSync(settings)) {
-        const yarnPath = /^yarnPath:\s*(.+?)\s*$/m.exec(
+        // The value, without the single or double quotes that YAML allows
+        const yarnPath = /^yarnPath:\s*(["']?)(.+?)\1\s*$/m.exec(
             readFileSync(settings, 'utf8')
         );
-
-        return yarnPath?.[1] == null
-            ? undefined
-            : resolve(directory, yarnPath[1]);
+        if (yarnPath?.[2] != null) {
+            return resolve(directory, yarnPath[2]);
+        }
     }
 
+    // A `.yarnrc.yml` without `yarnPath` leaves it to the one in an ancestor
     const parent = dirname(directory);
 
     return parent === directory ? undefined : checkedInYarn(parent);

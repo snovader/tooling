@@ -63,13 +63,16 @@ function holds(held: Set<string>, files: string[], path: string): boolean {
             : held.has(path);
     }
 
-    const [before = '', after = ''] = path.split('*', 2);
+    // Node allows one `*` in a target, which matches a non-empty string
+    const star = path.indexOf('*');
+    const before = path.slice(0, star);
+    const after = path.slice(star + 1);
 
     return files.some(
         file =>
             file.length > before.length + after.length &&
             file.startsWith(before) &&
-            file.endsWith(after.replaceAll('*', ''))
+            file.endsWith(after)
     );
 }
 

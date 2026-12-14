@@ -1,7 +1,7 @@
 # snovader tooling
 
 Shared configuration and Node module hooks for TypeScript projects, published
-under the `@snovader` scope as four packages, each with a version of its own:
+under the `@snovader` scope as five packages, each with a version of its own:
 
 | Package                                     | What it has                                                                               |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------- |
