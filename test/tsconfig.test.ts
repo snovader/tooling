@@ -101,8 +101,11 @@ function showConfig(options: Options = { cwd: consumer }): CompilerOptions {
     return (JSON.parse(output) as { compilerOptions: CompilerOptions }).compilerOptions;
 }
 
+// Without `--pretty false`, tsc colors its diagnostics and writes their
+// positions as `file:1:13` wherever the environment sets FORCE_COLOR, as some
+// terminals do, though its output is a pipe
 function compile(options: Options = { cwd: consumer }): Result {
-    return run(process.execPath, [TSC, '--project', 'tsconfig.json'], options);
+    return run(process.execPath, [TSC, '--project', 'tsconfig.json', '--pretty', 'false'], options);
 }
 
 /** The files that tsc wrote to a directory */
