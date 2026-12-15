@@ -1,7 +1,7 @@
 // Temporary projects that install packed packages, as a consumer would
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { succeed, yarn } from './process.ts';
+import { npmCommand, succeed, yarn } from './process.ts';
 
 /**
  * Creates a project in a new directory that installs packages with npm into
@@ -18,9 +18,11 @@ export function installNodeModules(
         private: true,
         type: 'module'
     });
+    const [npm, before] = npmCommand();
     succeed(
-        'npm',
+        npm,
         [
+            ...before,
             'install',
             '--ignore-scripts',
             '--no-audit',

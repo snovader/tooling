@@ -1,6 +1,6 @@
 // What a packed package holds, and whether it holds what its manifest names
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
     commands,
     namedFiles,
@@ -25,11 +25,14 @@ export interface Tarball {
  * `tar`, which Linux, macOS, and Windows 10 and later have
  */
 export function readTarball(path: string): Tarball {
+    // By its name in its directory: GNU tar, as Git for Windows has it, takes
+    // the `C:` of a Windows path for the name of a remote host
     const options = { cwd: dirname(path) };
-    const listing = succeed('tar', ['-tzf', path], options);
+    const file = basename(path);
+    const listing = succeed('tar', ['-tzf', file], options);
     const manifest = succeed(
         'tar',
-        ['-xzOf', path, `${PACKAGE_PREFIX}package.json`],
+        ['-xzOf', file, `${PACKAGE_PREFIX}package.json`],
         options
     );
 

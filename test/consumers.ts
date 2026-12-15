@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pack as packDirectory } from '@snovader/pack';
 
-export { installNodeModules, installPnp, run, succeed } from '@snovader/pack';
+export {
+    installNodeModules,
+    installPnp,
+    npm,
+    run,
+    succeed
+} from '@snovader/pack';
 export type { Result, RunOptions as Options } from '@snovader/pack';
 
 /** The repository, whose tools the tests run */

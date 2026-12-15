@@ -19,8 +19,20 @@ yarn add --dev @snovader/pack
 ```
 
 Requires Node.js 24.12 or later, Yarn 4, and the system's `tar`. The package has
-no dependencies. It hasn't run on Windows, where `npm` and `yarn` are command
-scripts that it would have to start through a shell.
+no dependencies.
+
+On Windows, `npm` and `yarn` are command scripts, which a process starts only
+through a shell. So there the package runs each with Node:
+
+- npm is the one that comes with Node, beside `node.exe`, rather than another on
+  the path;
+- Yarn is the release that the project's `.yarnrc.yml` names as its `yarnPath`.
+  Without one, `pack` and `installPnp` throw.
+  `yarn set version self --yarn-path` writes one for the version that the
+  project runs.
+
+Its tests run on Windows by simulating it on Linux and macOS, and haven't run on
+Windows itself.
 
 ## Refusing other package managers
 
@@ -89,12 +101,27 @@ the tests rather than in one.
 | `missingFiles(tarball)`                      | Returns the files that a read tarball's manifest names and it doesn't hold                                           |
 | `installNodeModules(directory, packages)`    | Creates a project that installs tarballs, or `name@version`, with npm, without peer dependencies and install scripts |
 | `installPnp(directory, manifest, settings?)` | Creates a Yarn Plug'n'Play project from the rest of a package.json, where a tarball is `file:<path>`                 |
+| `npm(args, options)`                         | Runs npm to its end, as `run` does, and on Windows the npm beside Node                                               |
 | `run(command, args, options)`                | Runs a command to its end, and returns its `status`, `stdout` and `stderr`                                           |
 | `succeed(command, args, options)`            | Runs a command, throws with its output unless it exits with 0, and returns what it printed                           |
 
 `pack` and `installPnp` run the Yarn that runs the tests, as `yarn test` does.
-Outside a script, they run the release that the repository's `.yarnrc.yml` names
-as its `yarnPath`, or else the `yarn` on the path.
+Outside a script, they run the release that a `.yarnrc.yml` names as its
+`yarnPath`, in the package's directory or above, or else in the working
+directory or above. Without one, they run the `yarn` on the path.
+
+To run a command that the package installs, run it through `npm exec` in the
+consumer. npm starts it through a shell, so the command script that it installs
+on Windows runs too. `--offline --no` keep npm from installing a package that
+the project doesn't have:
+
+```ts
+const command = ['library-cli', '--help'];
+const result = npm(['exec', '--offline', '--no', '--', ...command], {
+    cwd: consumer
+});
+assert.equal(result.status, 0, result.stderr);
+```
 
 A target with a `*`, as `./dist/rules/*.js`, needs one file that matches it. A
 target of `imports` that names another package isn't checked.
