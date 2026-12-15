@@ -166,24 +166,75 @@ function checkedInYarn(directory: string): string | undefined {
 }
 
 /**
- * The top-level `yarnPath` of a `.yarnrc.yml`, as YAML reads its scalar: in
- * double quotes, in single quotes, or plain, where a comment starts with a
- * space and a `#`. A quoted value can have a comment after it too.
+ * The top-level `yarnPath` of a `.yarnrc.yml`, as YAML reads it. Its key can
+ * be quoted. Its value can be in double quotes, with YAML's escapes, in
+ * single quotes, or plain, where a comment starts with a space and a `#`. A
+ * quoted value can have a comment after it too. A value that continues on
+ * the next line isn't read.
  */
 const YARN_PATH =
-    /^yarnPath:[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|(.*?))(?:[ \t]+#.*)?[ \t]*$/m;
+    /^(?:yarnPath|"yarnPath"|'yarnPath')[ \t]*:[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|(.*?))(?:[ \t]+#.*)?[ \t]*$/m;
 
 function yarnPathSetting(settings: string): string | undefined {
-    const match = YARN_PATH.exec(settings);
+    // Without the byte order mark that an editor on Windows may write
+    const text =
+        settings.charCodeAt(0) === 0xfeff ? settings.slice(1) : settings;
+    const match = YARN_PATH.exec(text);
     if (match == null) {
         return undefined;
     }
 
     const [, doubleQuoted, singleQuoted, plain] = match;
     if (doubleQuoted != null) {
-        // A path has no escapes but of a backslash or a double quote
-        return doubleQuoted.replaceAll(/\\(.)/g, '$1');
+        return unescapeDoubleQuoted(doubleQuoted);
     }
 
     return singleQuoted == null ? plain : singleQuoted.replaceAll("''", "'");
+}
+
+/** What YAML's escapes of one character stand for in double quotes */
+const ESCAPES = new Map([
+    ['0', '\0'],
+    ['a', '\u0007'],
+    ['b', '\b'],
+    ['t', '\t'],
+    ['\t', '\t'],
+    ['n', '\n'],
+    ['v', '\v'],
+    ['f', '\f'],
+    ['r', '\r'],
+    ['e', '\u001B'],
+    [' ', ' '],
+    ['"', '"'],
+    ['/', '/'],
+    ['\\', '\\'],
+    ['N', '\u0085'],
+    ['_', '\u00A0'],
+    ['L', '\u2028'],
+    ['P', '\u2029']
+]);
+
+/** An escape: of a byte, a UTF-16 code unit, or a code point, by its hex digits, or of one character */
+const ESCAPE = /\\(?:x([\dA-Fa-f]{2})|u([\dA-Fa-f]{4})|U([\dA-Fa-f]{8})|(.))/g;
+
+/** A double-quoted scalar's text, with its escapes replaced. Leaves an invalid escape as it is. */
+function unescapeDoubleQuoted(text: string): string {
+    return text.replaceAll(ESCAPE, replaceEscape);
+}
+
+function replaceEscape(
+    escape: string,
+    byte: string | undefined,
+    unit: string | undefined,
+    point: string | undefined,
+    character: string | undefined
+): string {
+    const hex = byte ?? unit ?? point;
+    if (hex == null) {
+        return ESCAPES.get(character ?? '') ?? escape;
+    }
+
+    const codePoint = Number.parseInt(hex, 16);
+
+    return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : escape;
 }

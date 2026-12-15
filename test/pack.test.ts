@@ -303,7 +303,7 @@ describe('the Yarn that pack runs', () => {
         const directory = join(sandbox, name);
         mkdirSync(directory);
         writeFileSync(join(directory, file), "console.log('fake yarn');\nprocess.exitCode = 1;\n");
-        writeFileSync(join(directory, '.yarnrc.yml'), `enableTelemetry: false\n${setting}\n`);
+        writeFileSync(join(directory, '.yarnrc.yml'), `${setting}\nenableTelemetry: false\n`);
         writeJson(join(directory, 'package.json'), { name, version: '1.0.0' });
 
         return directory;
@@ -338,12 +338,17 @@ describe('the Yarn that pack runs', () => {
         assert.match(result.stderr, /fake yarn pack --out /);
     });
 
-    test('a yarnPath can be quoted, and have a comment after it, as YAML allows', () => {
+    test('a yarnPath is read as Yarn reads it, as YAML allows it to be written', () => {
+        // Each as Yarn 4.18.1 runs the file
         const settings = [
             ['plain-comment', 'yarnPath: ./fake-yarn.cjs # pinned', 'fake-yarn.cjs'],
             ['plain-hash', 'yarnPath: ./fake#yarn.cjs', 'fake#yarn.cjs'],
             ['double-quoted', 'yarnPath: "./fake yarn.cjs" # pinned', 'fake yarn.cjs'],
-            ['single-quoted', "yarnPath: './it''s yarn.cjs'", "it's yarn.cjs"]
+            ['single-quoted', "yarnPath: './it''s yarn.cjs'", "it's yarn.cjs"],
+            ['byte-order-mark', '\uFEFFyarnPath: ./fake-yarn.cjs', 'fake-yarn.cjs'],
+            ['double-quoted-key', '"yarnPath": ./fake-yarn.cjs', 'fake-yarn.cjs'],
+            ['single-quoted-key', "'yarnPath' : ./fake-yarn.cjs", 'fake-yarn.cjs'],
+            ['escapes', String.raw`yarnPath: "./\x41\u0020\U0001F600\_.cjs"`, 'A 😀\u00A0.cjs']
         ];
         for (const [name, setting, file] of settings) {
             const result = packIn(yarnProject(`yarn-path-${name}`, setting, file));
