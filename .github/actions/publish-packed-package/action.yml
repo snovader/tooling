@@ -32,12 +32,15 @@ runs:
       id: tarball
       shell: bash
       run: |
-        tarball="$RUNNER_TEMP/packed/${NAME//\//-}.tgz"
+        file="${NAME//\//-}.tgz"
+        tarball="$RUNNER_TEMP/packed/$file"
         if [[ ! -f "$tarball" ]]; then
           echo "::error::The artifact has no tarball of $NAME"
           exit 1
         fi
-        packed="$(tar -xzOf "$tarball" package/package.json | node -p "const { name, version } = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); name + '@' + version")"
+        # tar reads the tarball by its name in its folder: Git for Windows'
+        # GNU tar takes the drive of a Windows path for a remote host
+        packed="$(cd "$RUNNER_TEMP/packed" && tar -xzOf "$file" package/package.json | node -p "const { name, version } = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); name + '@' + version")"
         if [[ "$packed" != "$NAME@$VERSION" ]]; then
           echo "::error::The tarball is of $packed, and the release of $NAME@$VERSION"
           exit 1

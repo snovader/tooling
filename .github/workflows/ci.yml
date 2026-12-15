@@ -77,8 +77,10 @@ jobs:
         # platform, and the native bindings don't change with Node's version,
         # so macOS, whose runners are scarce, runs only the latest Node 26,
         # which runs both packages' tests. Windows, whose paths and file URLs
-        # differ the most, joins once the tests run there: they start `npm` by
-        # name, which Windows has only as npm.cmd.
+        # differ the most, joins once the tests run there. @snovader/pack
+        # starts npm and Yarn there, but some tests of node-hooks and
+        # oxc-config don't run there yet: a file name with a `"`, chmod, and
+        # the type-aware linters' launchers in node_modules/.bin.
         include:
           - os: macos-latest
             node_version: "26.x"

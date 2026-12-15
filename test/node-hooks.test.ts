@@ -16,6 +16,7 @@ import {
     atInstalledVersion,
     createSandbox,
     installNodeModules,
+    npm,
     pack,
     run,
     succeed,
@@ -134,7 +135,7 @@ test('packing with npm fails, as npm would keep the exports that name the source
     // npm keeps a user agent that it inherits, as from Yarn running the tests
     const env = { ...process.env };
     delete env.npm_config_user_agent;
-    const result = run('npm', ['pack', '--pack-destination', sandbox], {
+    const result = npm(['pack', '--pack-destination', sandbox], {
         cwd: packageDirectory,
         env
     });

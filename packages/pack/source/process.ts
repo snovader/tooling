@@ -69,25 +69,81 @@ export function succeed(
 }
 
 /**
+ * Runs npm with arguments to its end, as `run` does, and returns its exit
+ * status and what it printed. Throws if npm couldn't start.
+ */
+export function npm(args: string[], options: RunOptions): Result {
+    const [command, before] = npmCommand();
+
+    return run(command, [...before, ...args], options);
+}
+
+/**
+ * The command that starts npm, and the arguments before npm's own. Windows
+ * has npm as npm.cmd, a script that a process starts only through a shell,
+ * so there it's the npm that comes with Node, beside it, run by Node.
+ * Elsewhere it's the `npm` on the path. Throws on Windows if Node has no npm
+ * beside it.
+ */
+export function npmCommand(): [command: string, args: string[]] {
+    if (process.platform !== 'win32') {
+        return ['npm', []];
+    }
+
+    const cli = join(
+        dirname(process.execPath),
+        'node_modules',
+        'npm',
+        'bin',
+        'npm-cli.js'
+    );
+    if (!existsSync(cli)) {
+        throw new Error(
+            `npm isn't beside Node, at ${cli}. Windows has npm as npm.cmd, which a process starts only through a shell, so @snovader/pack runs the npm that comes with Node.`
+        );
+    }
+
+    return [process.execPath, [cli]];
+}
+
+/**
  * Runs Yarn with arguments, which has to succeed, and returns what it
  * printed. The Yarn is the one that runs the script that this is part of, as
  * `yarn test` does. Outside a script, it's the release that the repository
  * around the working directory checks in and names as its `yarnPath`, or
  * else the `yarn` on the path, which may be another version.
+ *
+ * On Windows, Yarn is a script that a process starts only through a shell,
+ * both the one that names the running Yarn and yarn.cmd on the path. So
+ * there it's always the checked-in release, and throws if there's none.
  */
 export function yarn(args: string[], options: RunOptions): string {
+    const [command, before] = yarnCommand();
+
+    return succeed(command, [...before, ...args], options);
+}
+
+function yarnCommand(): [command: string, args: string[]] {
+    const windows = process.platform === 'win32';
     const runsUnderYarn =
         process.env.npm_config_user_agent?.startsWith('yarn/');
-    const running = runsUnderYarn ? process.env.npm_execpath : undefined;
+    const running =
+        runsUnderYarn && !windows ? process.env.npm_execpath : undefined;
     if (running != null) {
-        return succeed(running, args, options);
+        return [running, []];
     }
 
     const release = checkedInYarn(process.cwd());
+    if (release != null) {
+        return [process.execPath, [release]];
+    }
+    if (windows) {
+        throw new Error(
+            `No .yarnrc.yml in ${process.cwd()} or above names a yarnPath. Windows has Yarn as a script that a process starts only through a shell, so @snovader/pack runs the release that yarnPath names.`
+        );
+    }
 
-    return release == null
-        ? succeed('yarn', args, options)
-        : succeed(process.execPath, [release, ...args], options);
+    return ['yarn', []];
 }
 
 /** The path of the Yarn release that a directory's `.yarnrc.yml`, or an ancestor's, names */
