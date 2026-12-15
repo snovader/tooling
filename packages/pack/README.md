@@ -105,27 +105,42 @@ target of `imports` that names another package isn't checked.
 build than the one that the tests ran on. To publish the tested one, pack once,
 and give the tests and the release the same file.
 
-1. Pack each package into a directory, under the name that `pack` looks for:
+1. Add scripts that pack, test, and check, in the root's `package.json`:
 
-   ```sh
-   yarn workspaces foreach --all --no-private pack --out "$PWD/packed/%s.tgz"
+   ```json
+   {
+       "scripts": {
+           "pack:all": "yarn workspaces foreach --all --no-private pack --out \"$PROJECT_CWD/packed/%s.tgz\"",
+           "test:packed": "SNOVADER_PACKED=\"$PROJECT_CWD/packed\" yarn test",
+           "check:packed": "check-tarball packed/*.tgz"
+       }
+   }
    ```
 
-   In a repository of one package, that's
-   `yarn pack --out "$PWD/packed/%s.tgz"`.
+   Yarn runs a script in a shell of its own, which sets the variable and expands
+   the pattern on Windows too. It sets `PROJECT_CWD` to the project's root,
+   wherever the script runs. It has no `PWD` on Windows, where a script that
+   names `$PWD` stops with `Unbound variable "PWD"`. In a repository of one
+   package, `pack:all` runs `yarn pack --out "$PROJECT_CWD/packed/%s.tgz"`.
 
-2. Run the tests with `SNOVADER_PACKED` naming the directory. `pack` then
+2. Pack each package into `packed`, under the name that `pack` looks for:
+
+   ```sh
+   yarn pack:all
+   ```
+
+3. Run the tests with `SNOVADER_PACKED` naming the directory. `pack` then
    returns the tarball there rather than packing, and throws if it's missing:
 
    ```sh
-   SNOVADER_PACKED="$PWD/packed" yarn test
+   yarn test:packed
    ```
 
-3. Check the tarballs once more where they're published, and publish them with
+4. Check the tarballs once more where they're published, and publish them with
    npm, which takes a tarball as it is:
 
    ```sh
-   yarn check-tarball packed/*.tgz
+   yarn check:packed
    ```
 
    ```text
