@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { after, before, describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import {
     createSandbox,
     installNodeModules,
@@ -169,41 +169,53 @@ describe(
     'npm on Windows',
     { skip: process.platform === 'win32' && 'npm runs as it is here' },
     () => {
-        // A Node whose folder has an npm that prints its arguments, as Node's
-        // installer for Windows puts npm beside node.exe
-        const folder = join(sandbox, 'windows-node');
-        const cli = join(folder, 'node_modules/npm/bin/npm-cli.js');
-        // In a hook, which a skipped suite doesn't run: a symlink on Windows
-        // needs a privilege
-        before(() => {
-            mkdirSync(dirname(cli), { recursive: true });
-            symlinkSync(process.execPath, join(folder, 'node'));
-        });
+        /**
+         * A folder of its own with a Node, as Node's installer for Windows
+         * puts node.exe and npm in one, and an npm that runs `cli` if it's
+         * given. Returns the Node's path.
+         */
+        function windowsNode(name: string, cli?: string): string {
+            const folder = join(sandbox, name);
+            mkdirSync(folder);
+            const node = join(folder, 'node');
+            symlinkSync(process.execPath, node);
+            if (cli != null) {
+                const file = join(folder, 'node_modules/npm/bin/npm-cli.js');
+                mkdirSync(dirname(file), { recursive: true });
+                writeFileSync(file, cli);
+            }
 
-        /** Runs npm with arguments in the consumer, as on Windows, with that Node */
-        function windowsNpm(args: string[]): Result {
+            return node;
+        }
+
+        /** Runs npm with arguments in the consumer, as on Windows, with a Node */
+        function windowsNpm(node: string, args: string[]): Result {
             return evaluate(
                 `import { npm } from '@snovader/pack';
-            Object.defineProperty(process, 'platform', { value: 'win32' });
-            process.execPath = ${JSON.stringify(join(folder, 'node'))};
-            const result = npm(${JSON.stringify(args)}, { cwd: '.' });
-            process.stdout.write(result.stdout);`
+                Object.defineProperty(process, 'platform', { value: 'win32' });
+                process.execPath = ${JSON.stringify(node)};
+                const result = npm(${JSON.stringify(args)}, { cwd: '.' });
+                process.stdout.write(result.stdout);`
             );
         }
 
         test('runs the npm beside Node, with Node, rather than npm.cmd', () => {
-            writeFileSync(cli, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+            const node = windowsNode(
+                'windows-node',
+                'console.log(JSON.stringify(process.argv.slice(2)));\n'
+            );
 
-            const result = windowsNpm(['exec', '--', 'a command', '"quoted"']);
+            const result = windowsNpm(node, ['exec', '--', 'a command', '"quoted"']);
             assert.equal(result.status, 0, result.stderr);
             assert.deepEqual(JSON.parse(result.stdout), ['exec', '--', 'a command', '"quoted"']);
         });
 
         test('throws where Node has no npm beside it', () => {
-            rmSync(cli);
+            const node = windowsNode('windows-node-without-npm');
 
-            const result = windowsNpm(['--version']);
+            const result = windowsNpm(node, ['--version']);
             assert.equal(result.status, 1);
+            const cli = join(dirname(node), 'node_modules/npm/bin/npm-cli.js');
             assert.ok(
                 result.stderr.includes(
                     `npm isn't beside Node, at ${cli}. Windows has npm as npm.cmd`
@@ -286,32 +298,71 @@ describe('the Yarn that pack runs', () => {
         npm_execpath: join(sandbox, 'yarn-bin/yarn')
     };
 
-    /** Packs the package in a directory, from that directory */
-    function packFrom(directory: string, env: NodeJS.ProcessEnv, windows = false): Result {
-        const platform = windows
+    /** A project whose yarnPath, as `setting` writes it, names a Yarn in `file` */
+    function yarnProject(name: string, setting: string, file: string): string {
+        const directory = join(sandbox, name);
+        mkdirSync(directory);
+        writeFileSync(join(directory, file), "console.log('fake yarn');\nprocess.exitCode = 1;\n");
+        writeFileSync(join(directory, '.yarnrc.yml'), `enableTelemetry: false\n${setting}\n`);
+        writeJson(join(directory, 'package.json'), { name, version: '1.0.0' });
+
+        return directory;
+    }
+
+    interface PackOptions {
+        env?: NodeJS.ProcessEnv;
+        windows?: boolean;
+        /** The working directory: the package's by default */
+        from?: string;
+    }
+
+    /** Packs the package in a directory, outside a Yarn script by default */
+    function packIn(directory: string, options: PackOptions = {}): Result {
+        const platform = options.windows
             ? "Object.defineProperty(process, 'platform', { value: 'win32' });"
             : '';
+        const env = options.env ?? { npm_config_user_agent: undefined, npm_execpath: undefined };
 
         return evaluate(
             `import { pack } from '@snovader/pack';
             ${platform}
-            process.chdir(${JSON.stringify(directory)});
-            pack('.', ${JSON.stringify(sandbox)});`,
+            process.chdir(${JSON.stringify(options.from ?? directory)});
+            pack(${JSON.stringify(directory)}, ${JSON.stringify(sandbox)});`,
             { PATH: emptyPath, ...env }
         );
     }
 
     test('outside a Yarn script, it is the yarnPath of the nearest .yarnrc.yml that names one', () => {
-        const result = packFrom(inner, {
-            npm_config_user_agent: undefined,
-            npm_execpath: undefined
-        });
+        const result = packIn(inner);
         assert.equal(result.status, 1);
         assert.match(result.stderr, /fake yarn pack --out /);
     });
 
+    test('a yarnPath can be quoted, and have a comment after it, as YAML allows', () => {
+        const settings = [
+            ['plain-comment', 'yarnPath: ./fake-yarn.cjs # pinned', 'fake-yarn.cjs'],
+            ['plain-hash', 'yarnPath: ./fake#yarn.cjs', 'fake#yarn.cjs'],
+            ['double-quoted', 'yarnPath: "./fake yarn.cjs" # pinned', 'fake yarn.cjs'],
+            ['single-quoted', "yarnPath: './it''s yarn.cjs'", "it's yarn.cjs"]
+        ];
+        for (const [name, setting, file] of settings) {
+            const result = packIn(yarnProject(`yarn-path-${name}`, setting, file));
+            assert.equal(result.status, 1);
+            assert.match(result.stderr, /fake yarn\n/, `${setting}\n${result.stderr}`);
+        }
+    });
+
     test("on Windows, it is the yarnPath under a Yarn script too, rather than Yarn's shell script", () => {
-        const result = packFrom(inner, underYarn, true);
+        const result = packIn(inner, { env: underYarn, windows: true });
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /fake yarn pack --out /);
+    });
+
+    test("on Windows, it is the package's yarnPath, from a working directory that names none", () => {
+        const elsewhere = join(sandbox, 'elsewhere');
+        mkdirSync(elsewhere);
+
+        const result = packIn(inner, { env: underYarn, windows: true, from: elsewhere });
         assert.equal(result.status, 1);
         assert.match(result.stderr, /fake yarn pack --out /);
     });
@@ -321,11 +372,11 @@ describe('the Yarn that pack runs', () => {
         mkdirSync(directory);
         writeJson(join(directory, 'package.json'), { name: 'no-yarn-path', version: '1.0.0' });
 
-        const result = packFrom(directory, underYarn, true);
+        const result = packIn(directory, { env: underYarn, windows: true });
         assert.equal(result.status, 1);
         assert.match(
             result.stderr,
-            /No \.yarnrc\.yml in .*no-yarn-path or above names a yarnPath\./
+            /No \.yarnrc\.yml in .*no-yarn-path, .*no-yarn-path, or above names a yarnPath\./
         );
     });
 });

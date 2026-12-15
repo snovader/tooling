@@ -109,21 +109,22 @@ export function npmCommand(): [command: string, args: string[]] {
 /**
  * Runs Yarn with arguments, which has to succeed, and returns what it
  * printed. The Yarn is the one that runs the script that this is part of, as
- * `yarn test` does. Outside a script, it's the release that the repository
- * around the working directory checks in and names as its `yarnPath`, or
- * else the `yarn` on the path, which may be another version.
+ * `yarn test` does. Outside a script, it's the release that a `.yarnrc.yml`
+ * names as its `yarnPath`, in the directory that Yarn runs in or above, or
+ * else in the working directory or above. Without one, it's the `yarn` on
+ * the path, which may be another version.
  *
  * On Windows, Yarn is a script that a process starts only through a shell,
  * both the one that names the running Yarn and yarn.cmd on the path. So
  * there it's always the checked-in release, and throws if there's none.
  */
 export function yarn(args: string[], options: RunOptions): string {
-    const [command, before] = yarnCommand();
+    const [command, before] = yarnCommand(resolve(options.cwd));
 
     return succeed(command, [...before, ...args], options);
 }
 
-function yarnCommand(): [command: string, args: string[]] {
+function yarnCommand(directory: string): [command: string, args: string[]] {
     const windows = process.platform === 'win32';
     const runsUnderYarn =
         process.env.npm_config_user_agent?.startsWith('yarn/');
@@ -133,13 +134,15 @@ function yarnCommand(): [command: string, args: string[]] {
         return [running, []];
     }
 
-    const release = checkedInYarn(process.cwd());
+    // A project that installPnp creates names none, and takes the Yarn of the
+    // project that creates it
+    const release = checkedInYarn(directory) ?? checkedInYarn(process.cwd());
     if (release != null) {
         return [process.execPath, [release]];
     }
     if (windows) {
         throw new Error(
-            `No .yarnrc.yml in ${process.cwd()} or above names a yarnPath. Windows has Yarn as a script that a process starts only through a shell, so @snovader/pack runs the release that yarnPath names.`
+            `No .yarnrc.yml in ${directory}, ${process.cwd()}, or above names a yarnPath. Windows has Yarn as a script that a process starts only through a shell, so @snovader/pack runs the release that yarnPath names.`
         );
     }
 
@@ -149,18 +152,38 @@ function yarnCommand(): [command: string, args: string[]] {
 /** The path of the Yarn release that a directory's `.yarnrc.yml`, or an ancestor's, names */
 function checkedInYarn(directory: string): string | undefined {
     const settings = join(directory, '.yarnrc.yml');
-    if (existsSync(settings)) {
-        // The value, without the single or double quotes that YAML allows
-        const yarnPath = /^yarnPath:\s*(["']?)(.+?)\1\s*$/m.exec(
-            readFileSync(settings, 'utf8')
-        );
-        if (yarnPath?.[2] != null) {
-            return resolve(directory, yarnPath[2]);
-        }
+    const yarnPath = existsSync(settings)
+        ? yarnPathSetting(readFileSync(settings, 'utf8'))
+        : undefined;
+    if (yarnPath) {
+        return resolve(directory, yarnPath);
     }
 
     // A `.yarnrc.yml` without `yarnPath` leaves it to the one in an ancestor
     const parent = dirname(directory);
 
     return parent === directory ? undefined : checkedInYarn(parent);
+}
+
+/**
+ * The top-level `yarnPath` of a `.yarnrc.yml`, as YAML reads its scalar: in
+ * double quotes, in single quotes, or plain, where a comment starts with a
+ * space and a `#`. A quoted value can have a comment after it too.
+ */
+const YARN_PATH =
+    /^yarnPath:[ \t]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^']|'')*)'|(.*?))(?:[ \t]+#.*)?[ \t]*$/m;
+
+function yarnPathSetting(settings: string): string | undefined {
+    const match = YARN_PATH.exec(settings);
+    if (match == null) {
+        return undefined;
+    }
+
+    const [, doubleQuoted, singleQuoted, plain] = match;
+    if (doubleQuoted != null) {
+        // A path has no escapes but of a backslash or a double quote
+        return doubleQuoted.replaceAll(/\\(.)/g, '$1');
+    }
+
+    return singleQuoted == null ? plain : singleQuoted.replaceAll("''", "'");
 }

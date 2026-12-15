@@ -27,8 +27,9 @@ through a shell. So there the package runs each with Node:
 - npm is the one that comes with Node, beside `node.exe`, rather than another on
   the path;
 - Yarn is the release that the project's `.yarnrc.yml` names as its `yarnPath`.
-  Without one, `pack` and `installPnp` throw. `yarn set version --yarn-path`
-  writes one.
+  Without one, `pack` and `installPnp` throw.
+  `yarn set version self --yarn-path` writes one for the version that the
+  project runs.
 
 Its tests run on Windows by simulating it on Linux and macOS, and haven't run on
 Windows itself.
@@ -105,8 +106,9 @@ the tests rather than in one.
 | `succeed(command, args, options)`            | Runs a command, throws with its output unless it exits with 0, and returns what it printed                           |
 
 `pack` and `installPnp` run the Yarn that runs the tests, as `yarn test` does.
-Outside a script, they run the release that the repository's `.yarnrc.yml` names
-as its `yarnPath`, or else the `yarn` on the path.
+Outside a script, they run the release that a `.yarnrc.yml` names as its
+`yarnPath`, in the package's directory or above, or else in the working
+directory or above. Without one, they run the `yarn` on the path.
 
 To run a command that the package installs, run it through `npm exec` in the
 consumer. npm starts it through a shell, so the command script that it installs
