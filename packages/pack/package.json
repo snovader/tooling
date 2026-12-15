@@ -1,6 +1,6 @@
 {
   "name": "@snovader/pack",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Pack a package that publishes its build with Yarn, check the tarball, and install it in temporary projects for tests.",
   "keywords": [
     "yarn",
