@@ -16,6 +16,7 @@ import {
     atInstalledVersion,
     createSandbox,
     installNodeModules,
+    installPnp,
     npm,
     pack,
     run,
@@ -2744,6 +2745,434 @@ test("PnP hooks resolve packages without exports as Node does without hooks, wit
 
     assert.deepEqual(hooked, withoutHints(resolveLegacyWithoutHooks()));
 });
+
+/**
+ * The manifest of the `dual` package, whose root exports name an ES module
+ * for an import and CommonJS for a `require()`, beside an index file that a
+ * resolution without the exports would find
+ */
+const dualManifest = `${JSON.stringify(
+    {
+        name: 'dual',
+        version: '1.0.0',
+        exports: { '.': { import: './entry.mjs', require: './actual.cjs' } }
+    },
+    null,
+    4
+)}\n`;
+
+/** The files of the `dual` package besides its manifest, which export their names */
+const dualFiles: Record<string, Content> = {
+    'entry.mjs': "export default 'entry.mjs';\n",
+    'actual.cjs': "module.exports = 'actual.cjs';\n",
+    'index.js': "module.exports = 'index.js';\n"
+};
+
+const byteOrderMark = Buffer.from([0xef, 0xbb, 0xbf]);
+
+// The manifest cut off before its last brace
+const truncatedManifest = Buffer.from(dualManifest.slice(0, dualManifest.lastIndexOf('}')));
+
+/** The specifiers that `dualProbe` resolves, imports, and requires from the project */
+const dualSpecifiers = ['dual', '#dual', 'dual/index.js'];
+
+/**
+ * What `import.meta.resolve()`, an import, and a `require()` give: a URL, the
+ * value that a file exports, or a code
+ */
+type DualCodes = Record<string, string[]>;
+
+const notExported = 'ERR_PACKAGE_PATH_NOT_EXPORTED';
+const invalid = 'ERR_INVALID_PACKAGE_CONFIG';
+
+const exportedTargets: DualCodes = {
+    dual: ['<dual>/entry.mjs', 'entry.mjs', 'actual.cjs'],
+    '#dual': ['<dual>/entry.mjs', 'entry.mjs', 'actual.cjs'],
+    'dual/index.js': [notExported, notExported, notExported]
+};
+const legacyIndex: DualCodes = Object.fromEntries(
+    dualSpecifiers.map(specifier => [specifier, ['<dual>/index.js', 'index.js', 'index.js']])
+);
+const invalidConfig: DualCodes = Object.fromEntries(
+    dualSpecifiers.map(specifier => [specifier, [invalid, invalid, invalid]])
+);
+
+interface ManifestVariant {
+    /** The bytes of the package.json, a directory in its place, or none */
+    manifest?: Buffer | 'directory';
+    /** Whether the package.json loses its permissions, so it can't be read */
+    unreadable?: boolean;
+    /** Whether the probe writes a valid package.json after its first round */
+    repaired?: boolean;
+    /** What each round gives, which is what the first gives unless repaired */
+    expected: DualCodes;
+}
+
+/**
+ * The package.json of `dual` in each variant of the project. Node skips one
+ * leading byte order mark, and fails a package.json that isn't a JSON object
+ * with ERR_INVALID_PACKAGE_CONFIG, rather than resolving without it.
+ */
+const manifestVariants: Record<string, ManifestVariant> = {
+    plain: { manifest: Buffer.from(dualManifest), expected: exportedTargets },
+    bom: {
+        manifest: Buffer.concat([byteOrderMark, Buffer.from(dualManifest)]),
+        expected: exportedTargets
+    },
+    // A package without exports, whose `main` an import and a require() take
+    'bom-main': {
+        manifest: Buffer.concat([
+            byteOrderMark,
+            Buffer.from('{ "name": "dual", "version": "1.0.0", "main": "./actual.cjs" }\n')
+        ]),
+        expected: {
+            dual: ['<dual>/actual.cjs', 'actual.cjs', 'actual.cjs'],
+            '#dual': ['<dual>/actual.cjs', 'actual.cjs', 'actual.cjs'],
+            'dual/index.js': ['<dual>/index.js', 'index.js', 'index.js']
+        }
+    },
+    'two-boms': {
+        manifest: Buffer.concat([byteOrderMark, byteOrderMark, Buffer.from(dualManifest)]),
+        expected: invalidConfig
+    },
+    malformed: { manifest: truncatedManifest, expected: invalidConfig },
+    array: { manifest: Buffer.from('[]\n'), expected: invalidConfig },
+    // Node reads it again after an error, and finds the exports
+    repaired: {
+        manifest: truncatedManifest,
+        repaired: true,
+        expected: invalidConfig
+    },
+    // Node takes a package.json that is a directory as missing
+    directory: { manifest: 'directory', expected: legacyIndex },
+    absent: { expected: legacyIndex },
+    // Only for a user other than root, which reads a file without permissions
+    ...(process.getuid?.() !== 0 && {
+        unreadable: {
+            manifest: Buffer.from(dualManifest),
+            unreadable: true,
+            expected: invalidConfig
+        }
+    })
+};
+
+// Node 24.21 and 26.8 fail a package.json that is there and can't be read.
+// Earlier releases take it as missing, which the hooks don't.
+const nativeReadsUnreadableAsMissing = /^v(24\.(1\d|20)|26\.[0-7])\./.test(process.version);
+
+/**
+ * Prints what `import.meta.resolve()`, an import, and a `require()` of each
+ * specifier give in two rounds: the URL, the value that a file exports, or
+ * the error's name, code, and message. Between the rounds, it writes the manifest that argv names, if
+ * any. The package's and the project's paths become placeholders.
+ */
+const dualProbe = `import { writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const [packagePath, repairedManifest] = process.argv.slice(2);
+const require = createRequire(import.meta.url);
+
+const packageUrl = new URL(packagePath, import.meta.url);
+const projectUrl = new URL('./', import.meta.url);
+const normalize = text =>
+    [[packageUrl, '<dual>/'], [projectUrl, '<project>/']].reduce(
+        (result, [url, placeholder]) =>
+            result.replaceAll(url.href, placeholder).replaceAll(fileURLToPath(url), placeholder),
+        text
+    );
+
+const attempt = async load => {
+    try {
+        return await load();
+    } catch ({ name, code, message }) {
+        return { name, code, message: normalize(message) };
+    }
+};
+
+async function round() {
+    const results = {};
+    for (const specifier of ${JSON.stringify(dualSpecifiers)}) {
+        results[specifier] = [
+            await attempt(() => normalize(import.meta.resolve(specifier))),
+            await attempt(async () => (await import(specifier)).default),
+            await attempt(() => require(specifier))
+        ];
+    }
+    return results;
+}
+
+const first = await round();
+if (repairedManifest) {
+    writeFileSync(new URL('package.json', packageUrl), repairedManifest);
+}
+console.log(JSON.stringify([first, await round()]));
+`;
+
+type DualResult = string | { name: string; code: string; message: string };
+
+/** What `dualProbe` prints: what each round gives for each specifier */
+type DualRounds = Array<Record<string, DualResult[]>>;
+
+/**
+ * The project of each variant, with the files that `variantFiles` gives it,
+ * such as its package.json, which imports `dual` as `#dual` too
+ */
+function manifestProjectFiles(
+    packagePath: string,
+    variantFiles: (variant: string) => Record<string, Content>
+): Record<string, Content> {
+    const files: Record<string, Content> = {};
+
+    for (const variant of Object.keys(manifestVariants)) {
+        Object.assign(files, variantFiles(variant));
+        files[`${variant}/probe.mjs`] = dualProbe;
+        for (const [path, content] of Object.entries(dualFiles)) {
+            files[`${variant}/${packagePath}${path}`] = content;
+        }
+    }
+
+    return files;
+}
+
+/**
+ * Writes the package.json of a variant's `dual`, after the package manager
+ * installed it, and checks its bytes, which a package manager could rewrite
+ */
+function writeDualManifest(packageDirectory: string, variant: ManifestVariant): void {
+    const path = join(packageDirectory, 'package.json');
+    rmSync(path, { recursive: true, force: true });
+
+    const { manifest, unreadable } = variant;
+    if (manifest === 'directory') {
+        mkdirSync(path);
+    } else if (manifest) {
+        writeFileSync(path, manifest);
+        assert.deepEqual(readFileSync(path), manifest);
+    }
+
+    if (unreadable) {
+        chmodSync(path, 0o000);
+    }
+}
+
+/**
+ * Runs `dualProbe` in each variant's project, with the manifest written anew,
+ * as the first round reads it
+ */
+function probeManifests(
+    project: string,
+    packagePath: string,
+    args: string[]
+): Record<string, DualRounds> {
+    const results: Record<string, DualRounds> = {};
+
+    for (const [name, variant] of Object.entries(manifestVariants)) {
+        const directory = join(project, name);
+        writeDualManifest(join(directory, packagePath), variant);
+
+        const repairedManifest = variant.repaired ? dualManifest : '';
+        results[name] = nodeJson([...args, 'probe.mjs', packagePath, repairedManifest], {
+            cwd: directory
+        }) as DualRounds;
+    }
+
+    return results;
+}
+
+/** Each result's value, or its error's code */
+function dualCodes(rounds: DualRounds): DualCodes[] {
+    return rounds.map(round =>
+        Object.fromEntries(
+            Object.entries(round).map(([specifier, results]) => [
+                specifier,
+                results.map(result => (typeof result === 'string' ? result : result.code))
+            ])
+        )
+    );
+}
+
+/** What each round of a variant gives, as `dualCodes` has it */
+function expectedDualCodes({ expected, repaired }: ManifestVariant): DualCodes[] {
+    return [expected, repaired ? exportedTargets : expected];
+}
+
+/**
+ * Leaves out the unreadable variant where Node takes its package.json as
+ * missing, and the hooks fail it
+ */
+function comparableManifests(results: Record<string, DualRounds>): Record<string, DualRounds> {
+    return nativeReadsUnreadableAsMissing
+        ? Object.fromEntries(Object.entries(results).filter(([name]) => name !== 'unreadable'))
+        : results;
+}
+
+/**
+ * What the package-map hook and Node's --experimental-package-map both give.
+ * Some releases of Node's option fail a require() of a subpath import, as
+ * `nativeFailsRequiredImports` says. Node's option also names the importer
+ * in the error of a require() of a subpath that the exports don't export,
+ * which Node doesn't without it.
+ */
+function comparableWithNativeMap(results: Record<string, DualRounds>): unknown {
+    const comparable = Object.entries(comparableManifests(results)).map(([name, rounds]) => [
+        name,
+        rounds.map(comparableMapRound)
+    ]);
+
+    return Object.fromEntries(comparable);
+}
+
+function comparableMapRound(round: Record<string, DualResult[]>): Record<string, DualResult[]> {
+    const withoutExportsMessage = (result: DualResult): DualResult =>
+        typeof result !== 'string' && result.code === notExported ? result.code : result;
+
+    const comparable: Record<string, DualResult[]> = {};
+    for (const [specifier, results] of Object.entries(round)) {
+        const compared =
+            nativeFailsRequiredImports && specifier[0] === '#' ? results.slice(0, 2) : results;
+        comparable[specifier] = compared.map(withoutExportsMessage);
+    }
+
+    return comparable;
+}
+
+/**
+ * The variants in node_modules, under the exports fixture's project, which
+ * has the package-map hook installed
+ */
+const manifestsProject = join(exportsProject, 'manifests');
+const realManifestsProject = join(realExportsProject, 'manifests');
+
+/** A variant's package.json, and its map, which names its project and `dual` */
+function mappedVariantFiles(variant: string): Record<string, Content> {
+    const directory = join(realManifestsProject, variant);
+
+    return {
+        [`${variant}/package.json`]: { name: `app-${variant}`, imports: { '#dual': 'dual' } },
+        [`${variant}/node_modules/.package-map.json`]: {
+            packages: {
+                project: { url: pathToFileURL(directory).href, dependencies: { dual: 'dual' } },
+                dual: { url: pathToFileURL(join(directory, 'node_modules/dual')).href }
+            }
+        }
+    };
+}
+
+writeFiles(manifestsProject, {
+    ...manifestProjectFiles('node_modules/dual/', mappedVariantFiles),
+    'register.mjs': packageMapRegister,
+    'register-cache.mjs': `import { registerHooks } from 'node:module';
+import * as cache from '@snovader/node-hooks/cache';
+import { resolve } from '@snovader/node-hooks/package-map';
+
+registerHooks({ resolve });
+registerHooks({ resolve: cache.resolve });
+`
+});
+
+let unhookedManifests: Record<string, DualRounds> | undefined;
+
+/** What Node resolves in each variant without hooks */
+function resolveManifestsWithoutHooks(): Record<string, DualRounds> {
+    unhookedManifests ??= probeManifests(manifestsProject, 'node_modules/dual/', []);
+    return unhookedManifests;
+}
+
+test('Node skips one byte order mark of a package.json, and fails one that is not a JSON object, without hooks', () => {
+    const native = resolveManifestsWithoutHooks();
+
+    for (const [name, variant] of Object.entries(manifestVariants)) {
+        const expected =
+            name === 'unreadable' && nativeReadsUnreadableAsMissing
+                ? [legacyIndex, legacyIndex]
+                : expectedDualCodes(variant);
+        assert.deepEqual(dualCodes(native[name]), expected, name);
+    }
+});
+
+for (const [hooks, register] of [
+    ['package-map hook', '../register.mjs'],
+    ['package-map hook behind the cache hook', '../register-cache.mjs']
+]) {
+    test(`${hooks} reads a package.json with a byte order mark, and fails one that is not a JSON object, as Node does without hooks`, () => {
+        const hooked = probeManifests(manifestsProject, 'node_modules/dual/', [
+            '--import',
+            register
+        ]);
+
+        for (const [name, variant] of Object.entries(manifestVariants)) {
+            assert.deepEqual(dualCodes(hooked[name]), expectedDualCodes(variant), name);
+        }
+        assert.deepEqual(
+            comparableManifests(hooked),
+            comparableManifests(resolveManifestsWithoutHooks())
+        );
+    });
+}
+
+test(
+    "package-map hook reads a package.json with a byte order mark, and fails one that is not a JSON object, as Node's --experimental-package-map does",
+    { skip: !hasNativePackageMap && 'this Node has no package maps' },
+    () => {
+        const hooked = probeManifests(manifestsProject, 'node_modules/dual/', [
+            '--import',
+            '../register.mjs'
+        ]);
+        const native = probeManifests(manifestsProject, 'node_modules/dual/', [
+            '--experimental-package-map=node_modules/.package-map.json'
+        ]);
+
+        assert.deepEqual(comparableWithNativeMap(hooked), comparableWithNativeMap(native));
+    }
+);
+
+/** The variants in a Yarn PnP project, whose workspaces link their `dual` */
+const pnpManifestsProject = join(sandbox, 'manifests-pnp');
+writeFiles(pnpManifestsProject, {
+    ...manifestProjectFiles('dual/', variant => ({
+        [`${variant}/package.json`]: {
+            name: `app-${variant}`,
+            private: true,
+            imports: { '#dual': 'dual' },
+            // Yarn reads no manifest of a linked directory
+            dependencies: { dual: 'link:./dual' }
+        }
+    })),
+    'register.mjs': `import { registerHooks } from 'node:module';\n\n${pnpRegister}`,
+    'register-cache.mjs': `import { registerHooks } from 'node:module';
+
+${pnpRegister}const cache = await import(pathToFileURL(require.resolve('@snovader/node-hooks/cache')).href);
+registerHooks({ resolve: cache.resolve });
+`
+});
+installPnp(pnpManifestsProject, {
+    workspaces: Object.keys(manifestVariants),
+    dependencies: { '@snovader/node-hooks': `file:${tarball}` },
+    dependenciesMeta: { '@snovader/node-hooks': { unplugged: true } }
+});
+
+for (const [hooks, register] of [
+    ['PnP hooks', '../register.mjs'],
+    ['PnP hooks behind the cache hook', '../register-cache.mjs']
+]) {
+    test(`${hooks} read a package.json with a byte order mark, and fail one that is not a JSON object, as Node does without hooks`, () => {
+        const hooked = probeManifests(pnpManifestsProject, 'dual/', [
+            '--require',
+            '../.pnp.cjs',
+            '--import',
+            register
+        ]);
+
+        for (const [name, variant] of Object.entries(manifestVariants)) {
+            assert.deepEqual(dualCodes(hooked[name]), expectedDualCodes(variant), name);
+        }
+        assert.deepEqual(
+            comparableManifests(hooked),
+            comparableManifests(resolveManifestsWithoutHooks())
+        );
+    });
+}
 
 /**
  * Imports specifiers from a `data:` module, which has no directory or

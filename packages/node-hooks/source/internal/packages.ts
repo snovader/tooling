@@ -4,6 +4,11 @@ import {
     type ModuleFormat,
     type ResolveFnOutput
 } from 'node:module';
+import {
+    invalidPackageConfigError,
+    unreadablePackageConfigError,
+    type PackageReadContext
+} from './errors.ts';
 import type { PackageExports, PackageImports } from './exports.ts';
 import {
     directoryOf,
@@ -39,6 +44,9 @@ export interface PackageTarget {
 }
 
 const packageCache = new Map<string, PackageData | false>();
+
+// U+FEFF, which a UTF-8 file can start with
+const byteOrderMark = 0xfeff;
 
 // A scheme, such as `node:` or `data:`, or a Windows drive's letter
 const urlSchemePattern = /^[A-Za-z][\w+.-]*:/;
@@ -126,12 +134,21 @@ function readScopeDirectory(directory: string): PackageData | null | undefined {
     return directory.endsWith('/node_modules') ? null : readPackage(directory);
 }
 
-/** Reads the package.json in a directory, a path with forward slashes */
-export function readPackage(directory: string): PackageData | undefined {
+/**
+ * Reads the package.json in a directory, a path with forward slashes, or gives
+ * undefined where it has none. Throws Node's `ERR_INVALID_PACKAGE_CONFIG`
+ * where one is there that can't be read or isn't a JSON object, which names
+ * the import of `context`. Remembers a package and its absence, and not an
+ * error, as Node does, so the next resolution reads the file again.
+ */
+export function readPackage(
+    directory: string,
+    context?: PackageReadContext
+): PackageData | undefined {
     // Node 24 has no Map.prototype.getOrInsertComputed
     let packageData = packageCache.get(directory);
     if (packageData == null) {
-        packageData = readPackageFile(directory);
+        packageData = readPackageFile(directory, context);
         packageCache.set(directory, packageData);
     }
 
@@ -139,26 +156,82 @@ export function readPackage(directory: string): PackageData | undefined {
 }
 
 /** Reads a directory's package.json, or gives false where it has none */
-function readPackageFile(directory: string): PackageData | false {
-    try {
-        const content = fs.readFileSync(packageJsonPath(directory), 'utf8');
+function readPackageFile(
+    directory: string,
+    context: PackageReadContext | undefined
+): PackageData | false {
+    const path = packageJsonPath(directory);
 
-        const { type, main, module, exports, imports } = JSON.parse(
-            content
-        ) as PackageData;
-
-        // Node ignores a `main` that isn't a string
-        return {
-            directory,
-            type,
-            main: typeof main === 'string' ? main : undefined,
-            module,
-            exports,
-            imports
-        };
-    } catch {
+    const content = readPackageJson(path);
+    if (content == null) {
         return false;
     }
+
+    const { type, main, module, exports, imports } = parsePackageJson(
+        content,
+        path,
+        context
+    );
+
+    // Node ignores a `main` that isn't a string
+    return {
+        directory,
+        type,
+        main: typeof main === 'string' ? main : undefined,
+        module,
+        exports,
+        imports
+    };
+}
+
+/**
+ * Reads a package.json's text, or gives undefined where there is none: where
+ * nothing is at the path, a parent is a file, or the path is a directory, as
+ * Node takes them. Other errors of `fs` throw, as on Node 24.21 and 26.8 and
+ * later, where earlier releases take the package.json as missing.
+ */
+function readPackageJson(path: string): string | undefined {
+    try {
+        return fs.readFileSync(path, 'utf8');
+    } catch (error) {
+        const fsError = error as NodeJS.ErrnoException;
+        const { code } = fsError;
+        if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
+            return undefined;
+        }
+
+        throw unreadablePackageConfigError(path, fsError);
+    }
+}
+
+/**
+ * Parses a package.json's text, without one leading byte order mark, which
+ * Node skips. Throws where it isn't a JSON object, with Node's error.
+ */
+function parsePackageJson(
+    content: string,
+    path: string,
+    context: PackageReadContext | undefined
+): Omit<PackageData, 'directory'> {
+    const json =
+        content.charCodeAt(0) === byteOrderMark ? content.slice(1) : content;
+
+    let manifest: unknown;
+    try {
+        manifest = JSON.parse(json);
+    } catch {
+        throw invalidPackageConfigError(path, context);
+    }
+
+    if (
+        manifest === null ||
+        typeof manifest !== 'object' ||
+        Array.isArray(manifest)
+    ) {
+        throw invalidPackageConfigError(path, context);
+    }
+
+    return manifest;
 }
 
 /**
