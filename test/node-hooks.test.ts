@@ -1024,6 +1024,10 @@ test("Yarn PnP projects load TypeScript, and the PnP hooks resolve packages' exp
                 nameless: 'file:./nameless',
                 // TypeScript in Yarn's zip archive, which the PnP load hook reads
                 typed: 'file:./typed',
+                // An archive's package type, which Node can't read, for a
+                // require() of TypeScript and of an ES module
+                'typed-commonjs': 'file:./typed-commonjs',
+                'archived-module': 'file:./archived-module',
                 // A file in the archive, for the bytes hook
                 blob: 'file:./blob'
             },
@@ -1058,6 +1062,21 @@ test("Yarn PnP projects load TypeScript, and the PnP hooks resolve packages' exp
             exports: './index.ts'
         },
         'typed/index.ts': "const typed: string = 'typed';\nexport default typed;\n",
+        'typed-commonjs/package.json': {
+            name: 'typed-commonjs',
+            version: '1.0.0',
+            type: 'commonjs',
+            exports: './index.ts'
+        },
+        'typed-commonjs/index.ts':
+            'const typedCommonJs: number = 42;\nmodule.exports = typedCommonJs;\n',
+        'archived-module/package.json': {
+            name: 'archived-module',
+            version: '1.0.0',
+            type: 'module',
+            exports: './index.js'
+        },
+        'archived-module/index.js': "export default 'archived-module';\n",
         'blob/package.json': {
             name: 'blob',
             version: '1.0.0',
@@ -1116,13 +1135,16 @@ import nameless from 'nameless';
 import typed from 'typed';
 import internal from '#internal';
 
-const required: string = createRequire(import.meta.url)('dual');
+const require = createRequire(import.meta.url);
+const required: string = require('dual');
 console.log(JSON.stringify({
     dual: [imported, required],
     internal,
     aliased: [aliased, feature, typeof resolveExports],
     nameless,
-    typed
+    typed,
+    typedCommonJs: require('typed-commonjs'),
+    archivedModule: require('archived-module').default
 }));
 `
     });
@@ -1159,7 +1181,9 @@ console.log(JSON.stringify(names.map(name => require.resolve(\`@snovader/node-ho
             internal: 'internal',
             aliased: ['aliased', 'feature', 'function'],
             nameless: 'nameless',
-            typed: 'typed'
+            typed: 'typed',
+            typedCommonJs: 42,
+            archivedModule: 'archived-module'
         }
     );
 

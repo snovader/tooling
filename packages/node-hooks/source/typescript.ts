@@ -104,13 +104,18 @@ function languageOf(
 /**
  * The TypeScript format to load the file as, from the format that
  * resolution gave it, which Node's resolver sets for a file with a package
- * type or a `.mts` or `.cts` extension, and the package type otherwise
+ * type or a `.mts` or `.cts` extension, and the package type otherwise.
+ * Node gives a `require()` of a `.ts` file the format `typescript` where it
+ * finds no package type, as in Yarn's zip archives, which it can't read, so
+ * that format leaves the type to `getFileFormat` too.
  */
 function typeScriptFormat(
     urlString: string,
     format: string | null | undefined
 ): TypeScriptFormat {
-    switch (format ?? getFileFormat(urlString)) {
+    const known = format && format !== 'typescript' ? format : undefined;
+
+    switch (known ?? getFileFormat(urlString)) {
         case 'commonjs':
         case 'commonjs-typescript':
             return 'commonjs-typescript';
