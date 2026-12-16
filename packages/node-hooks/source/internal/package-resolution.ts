@@ -5,7 +5,11 @@
 // legacyMainResolve, and as lib/internal/modules/cjs/loader.js does for a
 // `require()`.
 
-import { directoryImportError, importNotFoundError } from './errors.ts';
+import {
+    directoryImportError,
+    importNotFoundError,
+    type PackageReadContext
+} from './errors.ts';
 import { resolveExports, type PackageExports } from './exports.ts';
 import {
     findWithExtension,
@@ -52,13 +56,20 @@ const legacyMainUrls = new Map<string, string>();
 /**
  * Resolves a subpath of a package whose directory is known, to a URL, as
  * Node does. Throws Node's errors, such as `ERR_PACKAGE_PATH_NOT_EXPORTED`,
- * `ERR_MODULE_NOT_FOUND`, and `MODULE_NOT_FOUND`. A target of `exports` isn't
- * checked to exist; a file without them is.
+ * `ERR_INVALID_PACKAGE_CONFIG`, `ERR_MODULE_NOT_FOUND`, and
+ * `MODULE_NOT_FOUND`. A target of `exports` isn't checked to exist; a file
+ * without them is.
  */
 export function resolvePackageSubpath(request: PackageSubpathRequest): string {
     const { directory, conditions } = request;
-    const pkg = readPackage(directory);
     const requires = isRequire(conditions);
+
+    // Node's error for a package.json that isn't JSON names the importer of
+    // an import, and not of a require()
+    const pkg = readPackage(
+        directory,
+        requires ? undefined : readContext(request)
+    );
 
     if (pkg?.exports != null) {
         // Node's errors name the importer of an import, and not of a require()
@@ -81,7 +92,7 @@ export function resolvePackageSubpath(request: PackageSubpathRequest): string {
  * check.
  */
 export function resolvePackageAsImport(request: PackageSubpathRequest): string {
-    const pkg = readPackage(request.directory);
+    const pkg = readPackage(request.directory, readContext(request));
 
     if (pkg?.exports != null) {
         return resolveThroughExports(pkg.exports, request, {
@@ -91,6 +102,14 @@ export function resolvePackageAsImport(request: PackageSubpathRequest): string {
     }
 
     return resolveLegacyImport(request, pkg?.main);
+}
+
+/** The import that reads the package.json, as Node's errors name it */
+function readContext({
+    specifier,
+    importer
+}: PackageSubpathRequest): PackageReadContext {
+    return { specifier, importerPath: importer.path };
 }
 
 interface ExportsResolution {

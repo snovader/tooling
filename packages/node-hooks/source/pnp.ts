@@ -90,10 +90,22 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
 
     return {
         url: appendUrlSearchAndHash(resolved, specifier, parentURL),
-        format: getFileFormat(resolved),
+        format: resolvedFormat(resolved, conditions),
         shortCircuit: true
     };
 };
+
+/**
+ * The format of a resolved file, which Node's resolution of an import gives,
+ * and its resolution of a `require()` leaves to the load, so that
+ * `require.resolve()` doesn't read the file's package scope, which can fail
+ */
+function resolvedFormat(
+    urlString: string,
+    conditions: string[]
+): ModuleFormat | null | undefined {
+    return isRequire(conditions) ? undefined : getFileFormat(urlString);
+}
 
 /** Reads files through fs, which Yarn PnP patches to read zip archives */
 export const load: LoadHookSync = (urlString, context, nextLoad) => {

@@ -254,6 +254,16 @@ codes and messages, such as `ERR_PACKAGE_PATH_NOT_EXPORTED` and
 - Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in
   `#/utils.js`, with `ERR_INVALID_MODULE_SPECIFIER`. The hook resolves it, as
   Node 24.14 and later do.
+- Node 24.12 to 24.20, and 26.0 to 26.7, take a package.json that they can't
+  read as missing, such as one without read permission. The hook fails with
+  `ERR_INVALID_PACKAGE_CONFIG`, as Node 24.21, 26.8, and later do. This was
+  checked on Node 24.12.0, 24.15.0, 24.22.3, and 26.13.0.
+- Node skips the fields of a package.json that it doesn't read, and accepts some
+  syntax errors in them: a trailing comma in an object or an array, as in
+  `scripts` or `files`, and an invalid escape in a string, as in `description`.
+  The hook parses the whole file as JSON, and fails such a package.json with
+  `ERR_INVALID_PACKAGE_CONFIG`. This was checked on Node 24.12.0, 24.22.3,
+  26.13.0, and 26.15.0.
 
 ## Package maps
 
@@ -401,6 +411,11 @@ packages hoisted to the top of `node_modules` too.
 - Node 24.12 and 24.13 reject a specifier that starts with `#/`, as in
   `#/utils.js`, with `ERR_INVALID_MODULE_SPECIFIER`. The hook resolves it, as
   Node 24.14 and later do.
+- The hook fails a package's package.json that it can't read on every Node, and
+  one with a syntax error in a field that Node skips, as the PnP hook does (see
+  [its differences](#differences-from-nodes-resolution)). Node reads the
+  package.json of a relative path's file, for the file's format, as it does
+  without the hook.
 - Once a map fails to load, each resolution through the map fails with the same
   error. Node fails the ones after the first with
   `ERR_PACKAGE_MAP_EXTERNAL_FILE`.
