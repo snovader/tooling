@@ -20,7 +20,7 @@
     "@snovader/tsconfig": "workspace:^",
     "@types/node": "^26.6.12",
     "hypotes": "^0.3.1",
-    "magic-string": "^1.5.0",
+    "magic-string": "^1.5.1",
     "oxc-parser": "^0.163.0",
     "oxfmt": "^0.83.0",
     "oxlint": "^1.98.0",
