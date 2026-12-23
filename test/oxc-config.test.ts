@@ -1020,6 +1020,24 @@ describe('packed oxlint presets', () => {
         ]);
     });
 
+    it('the hypotes preset accepts expect.soft in it.fails and reports an unawaited poll', () => {
+        configureOxlint(consumer, ['hypotes']);
+        const source = lines(
+            "import { expect, it } from 'hypotes';",
+            '',
+            "it.fails('expects two items', () => {",
+            '    expect.soft([1]).toHaveLength(2);',
+            '});',
+            "it('polls for an item', () => {",
+            '    expect.poll(() => [1]).toHaveLength(1);',
+            '});'
+        );
+
+        assert.deepEqual(reportedBy('hypotes', 'example.test.ts', source), [
+            'hypotes(valid-expect)'
+        ]);
+    });
+
     it("Preact's checks hooks, keys, and self-closing elements", () => {
         configureOxlint(consumer, ['preact']);
         const diagnostics = lint(
