@@ -92,8 +92,9 @@ overrides. The project's own `rules` and `overrides` come last.
   `vitest/require-mock-type-parameters` is off, as it also asks for type
   arguments on `vi.fn(implementation)`, which takes its type from the
   implementation.
-- `oxlint/hypotes`: hypotes' rules for tests that import from `hypotes`, from
-  the plugin that it publishes. Install `hypotes` 0.3.
+- `oxlint/hypotes`: rules from `hypotes/oxlint` for tests that import from
+  `hypotes`. Install `hypotes` 0.3 or 0.4. The plugin in 0.4 also recognizes
+  `it.fails`, `expect.soft` and `expect.poll`.
 - `oxlint/preact`: the rules of hooks, exhaustive dependencies, keys in lists,
   and self-closing elements, with the react plugin's other rules of the base's
   categories. `react-in-jsx-scope` is off, as the compiler imports Preact's JSX
