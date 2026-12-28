@@ -77,7 +77,7 @@
         "@snovader/pack": "workspace:^",
         "@snovader/source-map": "workspace:^",
         "@snovader/tsconfig": "workspace:^",
-        "rolldown": "^1.5.1",
+        "rolldown": "^1.6.0",
         "typescript": "7.1.2"
     }
 }
